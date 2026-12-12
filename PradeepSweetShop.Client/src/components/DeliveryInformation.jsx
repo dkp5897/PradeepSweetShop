@@ -8,8 +8,6 @@ import {
   TextField,
   Button,
   CircularProgress,
-  Checkbox,
-  FormControlLabel,
   useTheme,
 } from "@mui/material";
 import {
@@ -23,9 +21,6 @@ export default function DeliveryInformation({
   handleSubmit,
   isSubmitting = false,
   checkingCart = false,
-  rememberDetails,
-  onRememberChange,
-  onForgetDetails,
   cartTotal = 0,
   cartLength = 0,
   submitButtonText,
@@ -134,21 +129,6 @@ export default function DeliveryInformation({
           <TextField
             fullWidth
             size="small"
-            label="Email Address (Optional)"
-            name="email"
-            autoComplete="email"
-            disabled={isSubmitting}
-            slotProps={{ htmlInput: { maxLength: 254 } }}
-            type="email"
-            value={formData.email}
-            onChange={handleInputChange}
-            placeholder="e.g. rajesh@example.com"
-
-          />
-
-          <TextField
-            fullWidth
-            size="small"
             label="Delivery address"
             name="address"
             autoComplete="street-address"
@@ -159,8 +139,16 @@ export default function DeliveryInformation({
             rows={2}
             value={formData.address}
             onChange={handleInputChange}
-            placeholder="House / Flat No., Building / Society, Street, Colony, Landmark, City, Pincode"
+            placeholder="House / Flat No., Building / Society, Street"
           />
+          {[{ name: "address2", label: "Locality (optional)", max: 200, complete: "address-line2" },
+            { name: "landmark", label: "Landmark (optional)", max: 150 },
+            { name: "city", label: "City / town", max: 100, required: true, complete: "address-level2" },
+            { name: "district", label: "District (optional)", max: 100 },
+            { name: "state", label: "State", max: 100, required: true, complete: "address-level1" }].map(field =>
+            <TextField key={field.name} fullWidth size="small" name={field.name} label={field.label} required={field.required}
+              autoComplete={field.complete} disabled={isSubmitting} value={formData[field.name]} onChange={handleInputChange}
+              slotProps={{ htmlInput: { maxLength: field.max } }} />)}
 
           <TextField
             fullWidth
@@ -182,9 +170,7 @@ export default function DeliveryInformation({
           autoComplete="postal-code" value={formData.pincode} onChange={handleInputChange} disabled={isSubmitting}
           slotProps={{ htmlInput: { inputMode: "numeric", maxLength: 6, pattern: "[0-9]{6}" } }} />
         <Box>
-          <FormControlLabel control={<Checkbox checked={rememberDetails} disabled={isSubmitting} onChange={event => onRememberChange(event.target.checked)} />} label="Remember my details on this device" />
-          <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>Use this on a personal device. Your name, phone, email and address will be saved after checkout. Order notes are not saved.</Typography>
-          {rememberDetails && <Button size="small" disabled={isSubmitting} onClick={onForgetDetails}>Forget saved details</Button>}
+          <Typography variant="caption" color="text.secondary">Delivery details are saved to your customer account. Manage or delete saved addresses in My account. Order notes belong only to this order.</Typography>
         </Box>
         {/* Submit Button */}
         <Button

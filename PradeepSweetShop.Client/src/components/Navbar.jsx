@@ -23,9 +23,11 @@ import {
 } from "@mui/icons-material";
 import { useThemeMode } from "../context/themeMode";
 import { useState } from "react";
+import { useCustomer } from "../context/customerContext";
 
 export default function Navbar({ currentPage, setCurrentPage, cart, setIsCartOpen, fetchProducts, adminToken }) {
   const { mode, toggleTheme } = useThemeMode();
+  const { customer } = useCustomer();
   const theme = useTheme();
   const isDark = mode === "dark";
   const cartItemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -86,6 +88,7 @@ export default function Navbar({ currentPage, setCurrentPage, cart, setIsCartOpe
               { key: "home", label: "Home" },
               { key: "shop", label: "Menu Shop", onClick: () => { setCurrentPage("shop"); fetchProducts(); } },
               { key: "track", label: "Track Order" },
+              { key: "account", label: customer ? "My account" : "Sign in" },
             ].map((nav) => (
               <Button
                 key={nav.key}
@@ -131,7 +134,7 @@ export default function Navbar({ currentPage, setCurrentPage, cart, setIsCartOpe
           <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
             <IconButton aria-label="Open navigation menu" aria-controls={menuAnchor ? "mobile-navigation" : undefined} aria-expanded={!!menuAnchor} onClick={event => setMenuAnchor(event.currentTarget)} sx={{ display: { md: "none" } }}><MenuIcon /></IconButton>
             <Menu id="mobile-navigation" anchorEl={menuAnchor} open={!!menuAnchor} onClose={() => setMenuAnchor(null)}>
-              {[{ page: "home", label: "Home" }, { page: "shop", label: "Menu Shop" }, { page: "track", label: "Track Order" }, { page: adminToken ? "admin" : "admin-login", label: adminToken ? "Admin Panel" : "Admin Login" }].map(item => <MenuItem key={item.page} onClick={() => { setCurrentPage(item.page); if (item.page === "shop") fetchProducts(); setMenuAnchor(null); }}>{item.label}</MenuItem>)}
+              {[{ page: "home", label: "Home" }, { page: "shop", label: "Menu Shop" }, { page: "track", label: "Track Order" }, { page: "account", label: customer ? "My account" : "Sign in" }, { page: adminToken ? "admin" : "admin-login", label: adminToken ? "Admin Panel" : "Admin Login" }].map(item => <MenuItem key={item.page} onClick={() => { setCurrentPage(item.page); if (item.page === "shop") fetchProducts(); setMenuAnchor(null); }}>{item.label}</MenuItem>)}
             </Menu>
             {/* Dark/Light Toggle */}
             <Tooltip title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}>

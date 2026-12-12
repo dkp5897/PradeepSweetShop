@@ -4,21 +4,29 @@ const API_BASE_URL = (import.meta.env.VITE_API_URL || "/api").replace(/\/$/, "")
 const HUB_URL = import.meta.env.VITE_HUB_URL || "/hubs/orders";
 
 async function apiRequest(endpoint, options = {}) {
+  const customer = options.customer || endpoint.startsWith("/customer/");
   const { includeTotal, ...requestOptions } = options;
-  const token = getAdminToken();
+  delete requestOptions.customer;
+  const token = customer ? null : getAdminToken();
   const headers = { ...options.headers };
   if (options.body) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = `Bearer ${token}`;
   let response;
   try {
+    if (customer && options.method && !["GET", "HEAD"].includes(options.method)) {
+      const csrf = await fetch(`${API_BASE_URL}/customer/csrf`, { credentials: "include", signal: AbortSignal.timeout(20000) });
+      if (!csrf.ok) throw new Error("Unable to secure this request. Refresh and try again.");
+      headers["X-CSRF-TOKEN"] = (await csrf.json()).token;
+    }
     response = await fetch(`${API_BASE_URL}${endpoint}`, {
-      ...requestOptions, headers, signal: options.signal || AbortSignal.timeout(20000),
+      ...requestOptions, credentials: "include", headers, signal: options.signal || AbortSignal.timeout(20000),
     });
   } catch (error) {
     if (error.name === "AbortError") throw error;
     throw new Error("Unable to reach the shop. Please check your connection and try again.", { cause: error });
   }
   if (!response.ok) {
+    if (response.status === 401 && customer) window.dispatchEvent(new Event("customer-session-expired"));
     if (response.status === 401 && token) {
       clearAdminSession();
       window.dispatchEvent(new Event("admin-session-expired"));
@@ -46,8 +54,8 @@ export const api = {
     return apiRequest(`/products?${params}`, { includeTotal: true });
   },
   getProduct: id => apiRequest(`/products/${id}`),
-  placeOrder: (data, key) => apiRequest("/orders", { ...json("POST", data), headers: { "Idempotency-Key": key } }),
-  recoverOrder: key => apiRequest("/orders/receipt", { headers: { "X-Checkout-Key": key } }),
+  placeOrder: (data, key) => apiRequest("/orders", { ...json("POST", data), customer: true, headers: { "Idempotency-Key": key } }),
+  recoverOrder: key => apiRequest("/orders/receipt", { customer: true, headers: { "X-Checkout-Key": key } }),
   trackOrder: (number, token) => apiRequest(`/orders/track/${encodeURIComponent(number)}`, {
     headers: { "X-Tracking-Token": token },
   }),
@@ -69,6 +77,16 @@ export const api = {
   getAdminOrders: (status = "", page = 1) => apiRequest(`/orders?${new URLSearchParams({ status, page, pageSize: 50 })}`, { includeTotal: true }),
   getOrderSummary: () => apiRequest("/orders/summary"),
   updateOrderStatus: (id, status) => apiRequest(`/orders/${id}/status`, json("PUT", { status })),
+  customerMe: () => apiRequest("/customer/me"),
+  customerChallenge: (data, linking = false) => apiRequest(linking ? "/customer/contacts/challenges" : "/customer/challenges", json("POST", data)),
+  customerVerify: data => apiRequest("/customer/verify", json("POST", data)),
+  customerLogout: (all = false) => apiRequest(all ? "/customer/logout-all" : "/customer/logout", json("POST", {})),
+  updateCustomer: data => apiRequest("/customer/me", json("PUT", data)),
+  customerAddresses: () => apiRequest("/customer/addresses"),
+  saveCustomerAddress: (data, id) => apiRequest(id ? `/customer/addresses/${id}` : "/customer/addresses", json(id ? "PUT" : "POST", data)),
+  deleteCustomerAddress: id => apiRequest(`/customer/addresses/${id}`, { method: "DELETE" }),
+  removeCustomerContact: id => apiRequest(`/customer/contacts/${id}`, { method: "DELETE" }),
+  customerOrders: (page = 1) => apiRequest(`/orders/mine?page=${page}`, { customer: true, includeTotal: true }),
 };
 
 export async function createHubConnection(admin = false) {

@@ -2,6 +2,10 @@
 
 ## Development
 
+Customer account schema, OTP provider settings, session behavior and migration
+instructions are documented in [CUSTOMER-ACCOUNTS.md](CUSTOMER-ACCOUNTS.md).
+Checkout now requires a verified Customer account and an owned saved address.
+
 Use .NET 10, a current Node.js release compatible with Vite 8, and SQL Server.
 From `PradeepSweetShop.Api`, run `dotnet run --launch-profile https`.
 From `PradeepSweetShop.Client`, run `npm start -- --host localhost --port 5174`.
@@ -37,7 +41,8 @@ before launch. Delivery time is an estimate, not a guaranteed timer.
 
 ## Database upgrade and existing orders
 
-Development startup applies `PradeepSweetShop.Api/Data/upgrade-orders.sql`.
+Development startup applies `PradeepSweetShop.Infrastructure/Data/upgrade-orders.sql`
+and then `PradeepSweetShop.Infrastructure/Data/upgrade-customers.sql`.
 It adds nullable checkout-key/hash columns, a filtered unique key index, and a
 delivery-fee column with zero for existing records. A narrowly matched legacy
 Jilebi description copied from Rasmalai is also corrected; other descriptions

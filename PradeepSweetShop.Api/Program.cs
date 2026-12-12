@@ -3,13 +3,20 @@ using System.Text;
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
-using PradeepSweetShop.Api.Data;
+using PradeepSweetShop.Infrastructure.Data;
 using PradeepSweetShop.Api.Helpers;
 using PradeepSweetShop.Api.Hubs;
-using PradeepSweetShop.Api.Models;
+using PradeepSweetShop.Domain.Models;
+using PradeepSweetShop.Infrastructure.Verification;
+using PradeepSweetShop.Infrastructure;
+using PradeepSweetShop.Infrastructure.Security;
+using PradeepSweetShop.Application.Security;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -31,8 +38,34 @@ if (string.IsNullOrWhiteSpace(secret) || Encoding.UTF8.GetByteCount(secret) < 64
 
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
-builder.Services.AddSingleton<TrackingTokens>();
-builder.Services.AddSingleton<AdminTokens>();
+builder.Services.AddShopInfrastructure();
+builder.Services.AddShopApplication();
+var verificationKey = builder.Configuration["CustomerAuth:VerificationKey"];
+if (string.IsNullOrWhiteSpace(verificationKey) && builder.Environment.IsDevelopment())
+{
+    var directory = Path.Combine(builder.Environment.ContentRootPath, ".local");
+    Directory.CreateDirectory(directory);
+    var path = Path.Combine(directory, "customer-otp-key");
+    if (!File.Exists(path)) File.WriteAllText(path, Convert.ToBase64String(RandomNumberGenerator.GetBytes(64)));
+    builder.Configuration["CustomerAuth:VerificationKey"] = verificationKey = File.ReadAllText(path).Trim();
+}
+if (string.IsNullOrWhiteSpace(verificationKey) || Encoding.UTF8.GetByteCount(verificationKey) < 64)
+    throw new InvalidOperationException("Configure CustomerAuth__VerificationKey with an independent random secret of at least 64 bytes.");
+if (!builder.Environment.IsDevelopment() && builder.Configuration["CustomerAuth:DeliveryMode"] != "Providers")
+    throw new InvalidOperationException("Configure SMS and email verification providers for production.");
+builder.Services.AddSingleton<CustomerSecurity>();
+builder.Services.AddVerificationDelivery(builder.Configuration, builder.Environment);
+var secureCustomerCookies = !builder.Environment.IsDevelopment() || !builder.Configuration.GetValue<bool>("CustomerAuth:AllowInsecureDevelopmentCookies");
+builder.Services.AddAntiforgery(options =>
+{
+    options.HeaderName = "X-CSRF-TOKEN";
+    options.Cookie.Name = secureCustomerCookies ? "__Host-psh-csrf" : "psh-csrf-dev";
+    options.Cookie.HttpOnly = true; options.Cookie.SameSite = SameSiteMode.Strict;
+    options.Cookie.SecurePolicy = secureCustomerCookies ? CookieSecurePolicy.Always : CookieSecurePolicy.None;
+    options.Cookie.Path = "/";
+});
+if (builder.Environment.IsDevelopment())
+    builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(builder.Environment.ContentRootPath, ".local", "data-protection")));
 var shop = builder.Configuration.GetSection("Shop").Get<ShopOptions>() ?? new ShopOptions();
 if (shop.MinimumOrder < 0 || shop.DeliveryFee < 0 || shop.FreeDeliveryFrom < 0 ||
     shop.MinimumOrder > 1000000 || shop.DeliveryFee > 1000000 || shop.EstimatedDeliveryMinutes <= 0 ||
@@ -45,7 +78,13 @@ builder.Services.AddCors(options => options.AddPolicy("CorsPolicy", policy =>
     if (origins.Length > 0) policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod().AllowCredentials()
         .WithExposedHeaders("X-Total-Count", "Retry-After");
 }));
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
+builder.Services.AddAuthentication("Shop")
+.AddPolicyScheme("Shop", "Shop authentication", options => options.ForwardDefaultSelector = context =>
+    context.Request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ||
+    (context.Request.Path.StartsWithSegments("/hubs/orders") && context.Request.Query.ContainsKey("access_token"))
+        ? JwtBearerDefaults.AuthenticationScheme : CustomerSecurity.Scheme)
+.AddScheme<AuthenticationSchemeOptions, CustomerSessionHandler>(CustomerSecurity.Scheme, _ => { })
+.AddJwtBearer(options =>
 {
     options.TokenValidationParameters = new TokenValidationParameters
     {
@@ -70,11 +109,9 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
         {
             if (!int.TryParse(context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier), out var id))
             { context.Fail("Invalid session."); return; }
-            var database = context.HttpContext.RequestServices.GetRequiredService<ApplicationDbContext>();
-            var user = await database.AdminUsers.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id);
-            var versions = context.HttpContext.RequestServices.GetRequiredService<AdminTokens>();
-            if (user is null || context.Principal?.FindFirstValue(ClaimTypes.Role) != user.Role ||
-                context.Principal?.FindFirstValue("password_version") != versions.Version(user.PasswordHash))
+            var admins = context.HttpContext.RequestServices.GetRequiredService<IAdminAuthService>();
+            if (context.Principal?.FindFirstValue(ClaimTypes.Role) != "Admin" ||
+                !await admins.ValidateSession(id, context.Principal?.FindFirstValue("password_version")))
                 context.Fail("The session has expired. Sign in again.");
         }
     };
@@ -95,7 +132,7 @@ builder.Services.AddRateLimiter(options =>
         await context.HttpContext.Response.WriteAsJsonAsync(
             new { message = "Too many requests. Please wait a minute and try again." }, cancellationToken);
     };
-    foreach (var (name, limit) in new[] { ("login", 5), ("orders", 10), ("reviews", 5), ("tracking", 30), ("hub", 60) })
+    foreach (var (name, limit) in new[] { ("login", 5), ("orders", 10), ("reviews", 5), ("tracking", 30), ("hub", 60), ("customer-send", 10), ("customer-verify", 30) })
         options.AddPolicy(name, httpContext => RateLimitPartition.GetFixedWindowLimiter(
             httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
             _ => new FixedWindowRateLimiterOptions
@@ -131,10 +168,12 @@ using (var scope = app.Services.CreateScope())
     if (app.Environment.IsDevelopment())
     {
         context.Database.EnsureCreated();
-        using var resource = typeof(ApplicationDbContext).Assembly.GetManifestResourceStream(
-            "PradeepSweetShop.Api.Data.upgrade-orders.sql")!;
-        using var reader = new StreamReader(resource);
-        context.Database.ExecuteSqlRaw(reader.ReadToEnd());
+        foreach (var script in new[] { "upgrade-orders.sql", "upgrade-customers.sql" })
+        {
+            using var resource = typeof(ApplicationDbContext).Assembly.GetManifestResourceStream("PradeepSweetShop.Infrastructure.Data." + script)!;
+            using var reader = new StreamReader(resource);
+            context.Database.ExecuteSqlRaw(reader.ReadToEnd());
+        }
         DbInitializer.Initialize(context, builder.Configuration);
     }
     else

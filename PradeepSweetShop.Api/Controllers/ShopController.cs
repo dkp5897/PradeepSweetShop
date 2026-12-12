@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
-using PradeepSweetShop.Api.Models;
+using PradeepSweetShop.Domain.Models;
 
 namespace PradeepSweetShop.Api.Controllers;
 

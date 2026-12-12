@@ -32,11 +32,15 @@ start.Environment["ConnectionStrings__DefaultConnection"] = connectionString;
 start.Environment["JwtSettings__Secret"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
 start.Environment["Bootstrap__AdminPassword"] = password;
 start.Environment["RateLimits__orders"] = "100";
+start.Environment["RateLimits__customer-send"] = "1000";
+start.Environment["RateLimits__customer-verify"] = "1000";
+start.Environment["CustomerAuth__VerificationKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
 using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}"), Timeout = TimeSpan.FromSeconds(20) };
 using var process = Process.Start(start)!;
 var output = process.StandardOutput.ReadToEndAsync();
 var errors = process.StandardError.ReadToEndAsync();
 var passed = 0;
+var pickupIds = new HashSet<Guid>();
 void Check(bool condition, string description)
 {
     if (!condition) throw new Exception("FAIL: " + description);
@@ -48,7 +52,25 @@ async Task<HttpResponseMessage> Send(string path, object? body = null, string? k
     if (body is not null) request.Content = JsonContent.Create(body);
     if (key is not null) request.Headers.Add("Idempotency-Key", key);
     if (token is not null) request.Headers.Authorization = new("Bearer", token);
+    if ((path.StartsWith("/api/customer/") || path == "/api/orders") && method is not "GET" and not "HEAD")
+    {
+        var csrf = JsonNode.Parse(await client.GetStringAsync("/api/customer/csrf"))!;
+        request.Headers.Add("X-CSRF-TOKEN", csrf["token"]!.GetValue<string>());
+    }
     return await client.SendAsync(request);
+}
+async Task<string> Pickup(Guid id)
+{
+    pickupIds.Add(id);
+    var message = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(apiDirectory, ".local", "verification", id.ToString("D") + ".json")))!;
+    return message["code"]!.GetValue<string>();
+}
+async Task AgeContact(string type, string destination)
+{
+    await using var connection = new SqlConnection(connectionString); await connection.OpenAsync();
+    await using var command = new SqlCommand("UPDATE VerificationChallenges SET CreatedAtUtc=DATEADD(hour,-25,SYSUTCDATETIME()) WHERE ContactType=@type AND NormalizedDestination=@destination", connection);
+    command.Parameters.AddWithValue("@type", type); command.Parameters.AddWithValue("@destination", destination);
+    await command.ExecuteNonQueryAsync();
 }
 async Task<JsonNode> Json(HttpResponseMessage response) => JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
 async Task<int> Stock(int variant)
@@ -84,8 +106,36 @@ try
     var variantId = variant["id"]!.GetValue<int>();
     var price = variant["price"]!.GetValue<decimal>();
     var originalStock = await Stock(variantId);
+    Check((await client.GetAsync("/api/customer/me")).StatusCode == HttpStatusCode.Unauthorized, "Anonymous visitors cannot read customer profiles");
+    Check((await client.GetAsync("/api/products")).IsSuccessStatusCode, "Browsing remains available without login");
+    using (var noCsrf = new HttpRequestMessage(HttpMethod.Post, "/api/customer/challenges") { Content = JsonContent.Create(new { contactType = "Mobile", destination = "9876543210" }) })
+        Check((await client.SendAsync(noCsrf)).StatusCode == HttpStatusCode.BadRequest, "Verification requests require CSRF protection");
+    var challengeResponse = await Send("/api/customer/challenges", new { contactType = "Mobile", destination = "9876543210" });
+    var challenge = await Json(challengeResponse);
+    Check(challengeResponse.IsSuccessStatusCode && challenge["code"] is null && challenge["customerId"] is null, "OTP challenge never returns a code or account-existence details");
+    var challengeId = challenge["challengeId"]!.GetValue<Guid>();
+    var code = await Pickup(challengeId);
+    Check((await Send("/api/customer/challenges", new { contactType = "Mobile", destination = "9876543210" })).StatusCode == HttpStatusCode.TooManyRequests,
+        "Per-contact resend cooldown applies independently of IP limits");
+    var verified = await Send("/api/customer/verify", new { challengeId, code, fullName = "Test Customer", role = "Admin" });
+    var customer = await Json(verified);
+    Check(verified.IsSuccessStatusCode && customer["role"]!.GetValue<string>() == "Customer", "Mobile verification creates a Customer role and ignores attempted role escalation");
+    var customerId = customer["id"]!.GetValue<Guid>();
+    Check(verified.Headers.TryGetValues("Set-Cookie", out var cookies) && cookies.Any(c => c.Contains("httponly", StringComparison.OrdinalIgnoreCase) && c.Contains("samesite=strict", StringComparison.OrdinalIgnoreCase)),
+        "Customer session cookie is HttpOnly and SameSite Strict");
+    Check((await Send("/api/customer/verify", new { challengeId, code })).StatusCode == HttpStatusCode.BadRequest, "Verification codes are single-use");
+    var profile = await Json(await client.GetAsync("/api/customer/me"));
+    Check(profile["contacts"]!.AsArray().Count == 1 && profile["contacts"]![0]!["normalizedValue"]!.GetValue<string>() == "+919876543210", "Only verified normalized contacts are added to the account");
+    object Address(string line = "Test original street", string pin = "232103", bool isDefault = true, Guid? clientId = null) => new
+    {
+        clientId, label = "Home", recipientName = "Test Customer", recipientPhone = "9876543210",
+        addressLine1 = line, city = "Chakiya", state = "Uttar Pradesh", pincode = pin, isDefault
+    };
+    var address = await Json(await Send("/api/customer/addresses", Address()));
+    var addressId = address["id"]!.GetValue<Guid>();
     object Order(int quantity = 1, decimal? expected = null) => new
     {
+        sourceAddressId = addressId,
         customerName = "Test Customer", customerPhone = "+91 98765-43210",
         customerEmail = "test@example.test", deliveryAddress = "Test address, Demo city, 110001",
         pincode = "232103",
@@ -95,7 +145,7 @@ try
     foreach (var quantity in new[] { -1, 0, 101 })
         Check((await Send("/api/orders", Order(quantity), Guid.NewGuid().ToString())).StatusCode == HttpStatusCode.BadRequest,
             $"Reject quantity {quantity}");
-    var nullItem = new { customerName = "Test", customerPhone = "9876543210", pincode = "232103", deliveryAddress = "Long enough address", items = new object?[] { null } };
+    var nullItem = new { sourceAddressId = addressId, items = new object?[] { null } };
     Check((await Send("/api/orders", nullItem, Guid.NewGuid().ToString())).StatusCode == HttpStatusCode.BadRequest, "Reject null order items");
     Check(await Stock(variantId) == originalStock, "Rejected quantities never change stock");
     Check((await Send("/api/orders", Order())).StatusCode == HttpStatusCode.BadRequest, "Require checkout idempotency key");
@@ -125,16 +175,40 @@ try
         recovery.Headers.Add("X-Checkout-Key", key);
         Check((await Json(await client.SendAsync(recovery)))["id"]!.GetValue<int>() == orderId, "Recover a receipt after a lost checkout response");
     }
-    Check((await client.GetAsync("/api/orders")).StatusCode == HttpStatusCode.Unauthorized, "Anonymous admin list rejected");
+    Check((await client.GetAsync("/api/orders")).StatusCode == HttpStatusCode.Forbidden, "Customer cannot read the admin order list");
     var login = await Send("/api/auth/login", new { username = "admin", password });
     Check(login.IsSuccessStatusCode, "Admin login with provisioned password");
     var adminToken = (await Json(login))["token"]!.GetValue<string>();
+    var testCategoryResponse = await Send("/api/categories", new { name = "Architecture regression category", isActive = true }, token: adminToken);
+    Check(testCategoryResponse.StatusCode == HttpStatusCode.Created, "Category service creates a category with a resource location");
+    var testCategoryId = (await Json(testCategoryResponse))["id"]!.GetValue<int>();
+    var testProductResponse = await Send("/api/products", new { name = "Architecture regression product", categoryId = testCategoryId, isActive = false,
+        prices = new[] { new { unit = "Piece", price = 55, stockQuantity = 5, isAvailable = true } } }, token: adminToken);
+    Check(testProductResponse.StatusCode == HttpStatusCode.Created, "Product service creates a product through its repository");
+    var testProduct = await Json(testProductResponse); var testProductId = testProduct["id"]!.GetValue<int>();
+    var testVariantId = testProduct["prices"]![0]!["id"]!.GetValue<int>();
+    Check((await client.GetAsync($"/api/products/{testProductId}")).StatusCode == HttpStatusCode.NotFound, "Public product lookup hides inactive products");
+    var reactivate = new { name = "Architecture regression product", categoryId = testCategoryId, isActive = true,
+        prices = new[] { new { id = testVariantId, originalStockQuantity = 5, unit = "Piece", price = 55, stockQuantity = 5, isAvailable = true } } };
+    Check((await Send($"/api/products/{testProductId}", reactivate, token: adminToken, method: "PUT")).IsSuccessStatusCode &&
+        (await client.GetAsync($"/api/products/{testProductId}")).IsSuccessStatusCode, "Admin product service can reactivate an inactive product");
+    var changedStockRequest = System.Text.Json.JsonSerializer.SerializeToNode(reactivate)!;
+    changedStockRequest["prices"]![0]!["originalStockQuantity"] = 4;
+    Check((await Send($"/api/products/{testProductId}", changedStockRequest, token: adminToken, method: "PUT")).StatusCode == HttpStatusCode.Conflict,
+        "Product service rejects stale inventory edits");
+    Check((await Json(await Send($"/api/categories/{testCategoryId}", token: adminToken, method: "DELETE")))["deactivated"]!.GetValue<bool>(),
+        "Category service deactivates categories with products");
+    Check((await Send($"/api/categories/{testCategoryId}", new { id = testCategoryId, name = "Architecture regression category", isActive = true }, token: adminToken, method: "PUT")).IsSuccessStatusCode,
+        "Category service can restore a deactivated category");
+    Check((await Send($"/api/products/{testProductId}", token: adminToken, method: "DELETE")).IsSuccessStatusCode &&
+        (await Send($"/api/categories/{testCategoryId}", token: adminToken, method: "DELETE")).IsSuccessStatusCode, "Catalog service removes unused products and categories");
     var badPincode = System.Text.Json.JsonSerializer.SerializeToNode(Order())!;
-    badPincode["pincode"] = "110001";
+    var outsideAddress = await Json(await Send("/api/customer/addresses", Address("Outside delivery area", "110001", false)));
+    badPincode["sourceAddressId"] = outsideAddress["id"]!.GetValue<Guid>();
     Check((await Send("/api/orders", badPincode, Guid.NewGuid().ToString())).StatusCode == HttpStatusCode.BadRequest, "Reject orders outside delivery area");
-    var badPhone = System.Text.Json.JsonSerializer.SerializeToNode(Order())!;
-    badPhone["customerPhone"] = "++++++++++";
-    Check((await Send("/api/orders", badPhone, Guid.NewGuid().ToString())).StatusCode == HttpStatusCode.BadRequest, "Reject invalid phone numbers on the server");
+    var badPhone = System.Text.Json.JsonSerializer.SerializeToNode(Address())!;
+    badPhone["recipientPhone"] = "++++++++++";
+    Check((await Send("/api/customer/addresses", badPhone)).StatusCode == HttpStatusCode.BadRequest, "Reject invalid delivery phone numbers on the server");
     foreach (var subtotal in new[] { 49m, 50m, 99m, 100m })
     {
         await using var priceConnection = new SqlConnection(connectionString); await priceConnection.OpenAsync();
@@ -242,6 +316,69 @@ try
     HttpResponseMessage? limited = null;
     for (var attempt = 0; attempt < 6; attempt++) limited = await Send("/api/auth/login", new { username = "wrong", password = "wrong" });
     Check(limited?.StatusCode == HttpStatusCode.TooManyRequests, "Login attempts are rate limited");
+    var ownOrder = await Json(await client.GetAsync($"/api/orders/mine/{orderId}"));
+    Check(ownOrder["deliveryAddress"]!.GetValue<string>().Contains("Test original street"), "Owner can read the original delivery snapshot");
+    var addressCopy = System.Text.Json.JsonSerializer.SerializeToNode(Address("Updated customer street"))!;
+    addressCopy["rowVersion"] = address["rowVersion"]!.GetValue<string>();
+    Check((await Send($"/api/customer/addresses/{addressId}", addressCopy, method: "PUT")).IsSuccessStatusCode, "Owner can update a saved address");
+    Check((await Send($"/api/customer/addresses/{addressId}", addressCopy, method: "PUT")).StatusCode == HttpStatusCode.Conflict, "Stale address edits cannot overwrite newer changes");
+    Check((await Json(await client.GetAsync($"/api/orders/mine/{orderId}")))["deliveryAddress"]!.GetValue<string>() == ownOrder["deliveryAddress"]!.GetValue<string>(), "Editing an address preserves historical order snapshots");
+    var stableAddressId = Guid.NewGuid();
+    var stableAddress = Address("Retry safe customer street", clientId: stableAddressId);
+    await Send("/api/customer/addresses", stableAddress);
+    Check((await Json(await Send("/api/customer/addresses", stableAddress)))["id"]!.GetValue<Guid>() == stableAddressId, "Retrying address creation uses the same saved address");
+    var addressList = (await Json(await client.GetAsync("/api/customer/addresses"))).AsArray();
+    Check(addressList.Count(a => a!["isDefault"]!.GetValue<bool>()) == 1, "Only one saved address is default");
+    Check((await Send("/api/customer/logout")).IsSuccessStatusCode && (await client.GetAsync("/api/customer/me")).StatusCode == HttpStatusCode.Unauthorized, "Logout revokes customer access immediately");
+    async Task LoginCustomer(string mobile, string? name = null)
+    {
+        await AgeContact("Mobile", "+91" + mobile);
+        var next = await Json(await Send("/api/customer/challenges", new { contactType = "Mobile", destination = mobile }));
+        var id = next["challengeId"]!.GetValue<Guid>();
+        var response = await Send("/api/customer/verify", new { challengeId = id, code = await Pickup(id), fullName = name });
+        Check(response.IsSuccessStatusCode, "Verified mobile can sign in");
+    }
+    await LoginCustomer("9876543211", "Other Customer");
+    Check((await client.GetAsync($"/api/orders/mine/{orderId}")).StatusCode == HttpStatusCode.NotFound, "Another customer cannot read an order by ID");
+    Check((await Send($"/api/customer/addresses/{addressId}", method: "DELETE")).StatusCode == HttpStatusCode.NotFound, "Another customer cannot delete a saved address");
+    Check((await Send("/api/orders", Order(), Guid.NewGuid().ToString())).StatusCode == HttpStatusCode.NotFound, "Checkout rejects another customer's address");
+    Check((await Json(await client.GetAsync("/api/orders/mine"))).AsArray().Count == 0, "Order history is isolated per customer");
+    using (var otherRecovery = new HttpRequestMessage(HttpMethod.Get, "/api/orders/receipt"))
+    {
+        otherRecovery.Headers.Add("X-Checkout-Key", key);
+        Check((await client.SendAsync(otherRecovery)).StatusCode == HttpStatusCode.NoContent, "Checkout recovery cannot disclose another customer's receipt");
+    }
+    await Send("/api/customer/logout");
+    await LoginCustomer("9876543210");
+    Check((await Json(await client.GetAsync("/api/customer/me")))["id"]!.GetValue<Guid>() == customerId, "Returning mobile login retains the original account");
+    var emailChallenge = await Json(await Send("/api/customer/contacts/challenges", new { contactType = "Email", destination = "customer@example.test" }));
+    var emailChallengeId = emailChallenge["challengeId"]!.GetValue<Guid>();
+    Check((await Send("/api/customer/verify", new { challengeId = emailChallengeId, code = await Pickup(emailChallengeId) })).IsSuccessStatusCode, "Email becomes a login contact only after verification");
+    await Send("/api/customer/logout");
+    await AgeContact("Email", "customer@example.test");
+    emailChallenge = await Json(await Send("/api/customer/challenges", new { contactType = "Email", destination = "customer@example.test" }));
+    emailChallengeId = emailChallenge["challengeId"]!.GetValue<Guid>();
+    Check((await Send("/api/customer/verify", new { challengeId = emailChallengeId, code = await Pickup(emailChallengeId) })).IsSuccessStatusCode &&
+        (await Json(await client.GetAsync("/api/customer/me")))["id"]!.GetValue<Guid>() == customerId, "Verified email signs into the same mobile account");
+    await Send("/api/customer/logout-all");
+    Check((await client.GetAsync("/api/customer/me")).StatusCode == HttpStatusCode.Unauthorized, "Logout everywhere invalidates the active session");
+    var lockedChallenge = await Json(await Send("/api/customer/challenges", new { contactType = "Mobile", destination = "9876543212" }));
+    var lockedId = lockedChallenge["challengeId"]!.GetValue<Guid>();
+    var lockedCode = await Pickup(lockedId);
+    var wrongCode = lockedCode == "000000" ? "000001" : "000000";
+    for (var attempt = 0; attempt < 5; attempt++)
+        await Send("/api/customer/verify", new { challengeId = lockedId, code = wrongCode, fullName = "Locked Customer" });
+    Check((await Send("/api/customer/verify", new { challengeId = lockedId, code = lockedCode, fullName = "Locked Customer" })).StatusCode == HttpStatusCode.BadRequest, "Five incorrect codes consume the challenge");
+    var expiredChallenge = await Json(await Send("/api/customer/challenges", new { contactType = "Mobile", destination = "9876543213" }));
+    var expiredId = expiredChallenge["challengeId"]!.GetValue<Guid>();
+    var expiredCode = await Pickup(expiredId);
+    await using (var expirationConnection = new SqlConnection(connectionString))
+    {
+        await expirationConnection.OpenAsync();
+        await using var expire = new SqlCommand("UPDATE VerificationChallenges SET ExpiresAtUtc=DATEADD(minute,-1,SYSUTCDATETIME()) WHERE Id=@id", expirationConnection);
+        expire.Parameters.AddWithValue("@id", expiredId); await expire.ExecuteNonQueryAsync();
+    }
+    Check((await Send("/api/customer/verify", new { challengeId = expiredId, code = expiredCode, fullName = "Expired Customer" })).StatusCode == HttpStatusCode.BadRequest, "Expired verification codes cannot create an account");
     Console.WriteLine($"Completed {passed} integration checks.");
 }
 finally
@@ -249,6 +386,11 @@ finally
     if (!process.HasExited) { process.Kill(true); await process.WaitForExitAsync(); }
     var logDirectory = Path.Combine(root, ".local"); Directory.CreateDirectory(logDirectory);
     await File.WriteAllTextAsync(Path.Combine(logDirectory, "api-checks.log"), await output + await errors);
+    foreach (var pickupId in pickupIds)
+    {
+        var pickupFile = Path.Combine(apiDirectory, ".local", "verification", pickupId.ToString("D") + ".json");
+        if (File.Exists(pickupFile)) File.Delete(pickupFile);
+    }
     // The database identifier is generated above, never supplied by user input.
     if (!System.Text.RegularExpressions.Regex.IsMatch(database, "^PradeepSweetShop_Checks_[a-f0-9]{32}$"))
         throw new InvalidOperationException("Unexpected disposable database name.");

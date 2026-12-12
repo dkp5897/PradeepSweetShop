@@ -10,13 +10,15 @@ import Navbar from "./components/Navbar";
 import Footer from "./components/Footer";
 import CartDrawer from "./components/CartDrawer";
 import HomePage from "./pages/HomePage";
+import CustomerProvider from "./context/CustomerProvider";
 const ShopPage = lazy(() => import("./pages/ShopPage"));
 const CheckoutPage = lazy(() => import("./pages/CheckoutPage"));
 const OrderTrackingPage = lazy(() => import("./pages/OrderTrackingPage"));
 const AdminLoginPage = lazy(() => import("./pages/admin/AdminLoginPage"));
 const AdminPortal = lazy(() => import("./pages/admin/AdminPortal"));
+const CustomerAccountPage = lazy(() => import("./pages/CustomerAccountPage"));
 
-const PAGES = new Set(["home", "shop", "checkout", "track", "admin-login", "admin"]);
+const PAGES = new Set(["home", "shop", "checkout", "track", "admin-login", "admin", "account"]);
 const route = () => {
   const page = window.location.hash.slice(2).split("?")[0];
   return PAGES.has(page) ? page : "home";
@@ -311,6 +313,7 @@ function AppContent() {
               connectionStatus={trackingConnection}
             />
           )}
+          {currentPage === "account" && <CustomerAccountPage setCurrentPage={setCurrentPage} setTrackedOrder={setTrackedOrder} />}
 
           {(currentPage === "admin-login" || (currentPage === "admin" && !adminToken)) && (
             <AdminLoginPage
@@ -366,7 +369,7 @@ function AppContent() {
 export default function App() {
   return (
     <ThemeModeProvider>
-      <AppContent />
+      <CustomerProvider><AppContent /></CustomerProvider>
     </ThemeModeProvider>
   );
 }

@@ -1,0 +1,153 @@
+using System.Net;
+using System.Text.Json;
+using System.Xml.Linq;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using PradeepSweetShop.Application.Verification;
+using PradeepSweetShop.Infrastructure.Verification;
+
+var root = Path.GetFullPath(args.Length > 0 ? args[0] : Directory.GetCurrentDirectory());
+var passed = 0;
+void Check(bool condition, string name)
+{
+    if (!condition) throw new Exception("FAIL: " + name);
+    Console.WriteLine("PASS: " + name); passed++;
+}
+async Task Reject(Func<Task> action, string name)
+{
+    try { await action(); }
+    catch (InvalidOperationException) { Check(true, name); return; }
+    throw new Exception("FAIL: " + name);
+}
+var applicationProject = XDocument.Load(Path.Combine(root, "PradeepSweetShop.Application", "PradeepSweetShop.Application.csproj"));
+Check(!applicationProject.Descendants().Any(e => e.Name.LocalName is "PackageReference" or "FrameworkReference") &&
+    applicationProject.Descendants("ProjectReference").All(e => e.Attribute("Include")!.Value == "../PradeepSweetShop.Domain/PradeepSweetShop.Domain.csproj"),
+    "Application depends only on Domain, without framework or persistence packages");
+var domainProject = XDocument.Load(Path.Combine(root, "PradeepSweetShop.Domain", "PradeepSweetShop.Domain.csproj"));
+Check(!domainProject.Descendants().Any(e => e.Name.LocalName is "ProjectReference" or "PackageReference" or "FrameworkReference"),
+    "Domain has no outward dependencies");
+var infrastructureProject = XDocument.Load(Path.Combine(root, "PradeepSweetShop.Infrastructure", "PradeepSweetShop.Infrastructure.csproj"));
+Check(infrastructureProject.Descendants("ProjectReference").All(e =>
+    e.Attribute("Include")!.Value == "../PradeepSweetShop.Application/PradeepSweetShop.Application.csproj"),
+    "Infrastructure references Application and never the API");
+foreach (var file in Directory.EnumerateFiles(Path.Combine(root, "PradeepSweetShop.Api", "Controllers"), "*.cs"))
+{
+    var source = File.ReadAllText(file);
+    Check(!System.Text.RegularExpressions.Regex.IsMatch(source,
+        "ApplicationDbContext|EntityFrameworkCore|PradeepSweetShop.Infrastructure|IQueryable|ExecuteSql|SaveChanges|SqlConnection|I[A-Za-z]+Store|I[A-Za-z]+Queries"),
+        Path.GetFileName(file) + " has no database or repository access");
+}
+foreach (var layer in new[] { "Domain", "Application" })
+{
+    var files = Directory.EnumerateFiles(Path.Combine(root, "PradeepSweetShop." + layer), "*.cs", SearchOption.AllDirectories)
+        .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) && !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar));
+    Check(files.All(f => !System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(f),
+        "Microsoft.EntityFrameworkCore|Microsoft.AspNetCore|PradeepSweetShop.Infrastructure|PradeepSweetShop.Api|IQueryable|HttpContext|IActionResult|FromSql|ExecuteSql")),
+        layer + " code is independent of HTTP, SQL and EF Core");
+}
+
+var email = new RecordingDelivery(); var sms = new RecordingDelivery();
+var router = new ChannelVerificationDelivery(new Dictionary<VerificationChannel, IVerificationDelivery>
+{
+    [VerificationChannel.Email] = email, [VerificationChannel.Mobile] = sms
+});
+var message = new VerificationMessage(Guid.NewGuid(), VerificationChannel.Email,
+    "customer@example.test", "123456", DateTimeOffset.UtcNow.AddMinutes(5));
+using var cancellation = new CancellationTokenSource();
+await router.SendAsync(message, cancellation.Token);
+Check(email.Message == message && email.CancellationToken == cancellation.Token && sms.Message is null,
+    "Email routing passes the unchanged message and cancellation token only to email");
+await router.SendAsync(message with { Channel = VerificationChannel.Mobile }, CancellationToken.None);
+Check(sms.Message?.Channel == VerificationChannel.Mobile, "Mobile routing uses only SMS delivery");
+await Reject(() => router.SendAsync(message with { Channel = (VerificationChannel)99 }, CancellationToken.None),
+    "Unknown channels fail closed");
+
+var directory = Path.Combine(root, ".local", "architecture-checks", Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(directory);
+try
+{
+    IConfiguration Config(string mode) => new ConfigurationBuilder().AddInMemoryCollection(
+        new Dictionary<string, string?> { ["CustomerAuth:DeliveryMode"] = mode }).Build();
+    var production = new TestEnvironment(root, Environments.Production);
+    await Reject(() => { new ServiceCollection().AddVerificationDelivery(Config("DevelopmentPickup"), production); return Task.CompletedTask; },
+        "Production cannot register development OTP pickup");
+    await Reject(() => { new ServiceCollection().AddVerificationDelivery(Config("Typo"), production); return Task.CompletedTask; },
+        "Invalid delivery configuration fails closed");
+    using (var providers = new ServiceCollection().AddLogging().AddVerificationDelivery(Config("Providers"), production).BuildServiceProvider())
+    {
+        Check(providers.GetRequiredService<IVerificationDelivery>() is ChannelVerificationDelivery,
+            "Production composition resolves provider routing");
+        await Reject(() => providers.GetRequiredService<IVerificationDelivery>().SendAsync(message, CancellationToken.None),
+            "Missing SMTP settings reject email delivery");
+    }
+    using (var pickupServices = new ServiceCollection().AddVerificationDelivery(Config("DevelopmentPickup"),
+        new TestEnvironment(directory, Environments.Development)).BuildServiceProvider())
+        Check(ReferenceEquals(pickupServices.GetRequiredService<IVerificationDelivery>(), pickupServices.GetRequiredService<IVerificationArtifactCleanup>()),
+            "Development delivery and cleanup share the pickup adapter");
+
+    var pickup = new DevelopmentPickupDelivery(directory, TimeProvider.System);
+    var stale = Path.Combine(directory, "old.json");
+    await File.WriteAllTextAsync(stale, "{}"); File.SetLastWriteTimeUtc(stale, DateTime.UtcNow.AddMinutes(-11));
+    await pickup.SendAsync(message, CancellationToken.None);
+    var pickupPath = Path.Combine(directory, message.ChallengeId.ToString("D") + ".json");
+    using (var stored = JsonDocument.Parse(await File.ReadAllTextAsync(pickupPath)))
+        Check(stored.RootElement.GetProperty("code").GetString() == message.Code &&
+            stored.RootElement.GetProperty("expiresAtUtc").GetDateTimeOffset() == message.ExpiresAtUtc,
+            "Development pickup preserves the challenge's actual expiry");
+    Check(!File.Exists(stale), "Development pickup clears stale artifacts");
+    await pickup.ForgetAsync(message.ChallengeId, CancellationToken.None);
+    await pickup.ForgetAsync(message.ChallengeId, CancellationToken.None);
+    Check(!File.Exists(pickupPath), "Consumed pickup cleanup is idempotent");
+}
+finally
+{
+    // Only files created in the unique test directory are removed.
+    foreach (var file in Directory.EnumerateFiles(directory)) File.Delete(file);
+    Directory.Delete(directory);
+}
+
+var handler = new RecordingHandler();
+using var client = new HttpClient(handler);
+var smsAdapter = new SmsVerificationDelivery(client, new SmsDeliveryOptions { Endpoint = "https://gateway.example.test/send", ApiKey = "test-only-key" });
+await smsAdapter.SendAsync(message with { Channel = VerificationChannel.Mobile, Destination = "+919876543210" }, CancellationToken.None);
+using (var payload = JsonDocument.Parse(handler.Body!))
+    Check(handler.Uri == "https://gateway.example.test/send" && handler.Authorization == "Bearer test-only-key" &&
+        payload.RootElement.GetProperty("destination").GetString() == "+919876543210",
+        "SMS adapter uses the gateway contract without real network calls");
+handler.Status = HttpStatusCode.ServiceUnavailable;
+await Reject(() => smsAdapter.SendAsync(message with { Channel = VerificationChannel.Mobile }, CancellationToken.None),
+    "Gateway failures propagate to the caller");
+await Reject(() => new SmsVerificationDelivery(client, new SmsDeliveryOptions { Endpoint = "http://gateway.example.test", ApiKey = "test" })
+    .SendAsync(message with { Channel = VerificationChannel.Mobile }, CancellationToken.None), "SMS rejects insecure endpoints");
+await Reject(() => smsAdapter.SendAsync(message, CancellationToken.None), "SMS adapter rejects email messages");
+Console.WriteLine($"Completed {passed} architecture/provider checks.");
+
+sealed class RecordingDelivery : IVerificationDelivery
+{
+    public VerificationMessage? Message { get; private set; }
+    public CancellationToken CancellationToken { get; private set; }
+    public Task SendAsync(VerificationMessage message, CancellationToken cancellationToken)
+    { Message = message; CancellationToken = cancellationToken; return Task.CompletedTask; }
+}
+sealed class RecordingHandler : HttpMessageHandler
+{
+    public string? Uri { get; private set; }
+    public string? Authorization { get; private set; }
+    public string? Body { get; private set; }
+    public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Uri = request.RequestUri!.ToString(); Authorization = request.Headers.Authorization?.ToString();
+        Body = await request.Content!.ReadAsStringAsync(cancellationToken);
+        return new HttpResponseMessage(Status);
+    }
+}
+sealed class TestEnvironment(string path, string name) : IHostEnvironment
+{
+    public string EnvironmentName { get; set; } = name;
+    public string ApplicationName { get; set; } = "ArchitectureChecks";
+    public string ContentRootPath { get; set; } = path;
+    public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+}

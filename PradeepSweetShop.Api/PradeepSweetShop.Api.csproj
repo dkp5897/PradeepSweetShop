@@ -8,7 +8,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Data/upgrade-orders.sql" />
+    <ProjectReference Include="../PradeepSweetShop.Application/PradeepSweetShop.Application.csproj" />
+    <ProjectReference Include="../PradeepSweetShop.Infrastructure/PradeepSweetShop.Infrastructure.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.9" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.5" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.9">

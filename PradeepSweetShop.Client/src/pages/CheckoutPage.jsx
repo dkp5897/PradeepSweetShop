@@ -14,6 +14,8 @@ import {
   Collapse,
   useMediaQuery,
   useTheme,
+  TextField,
+  MenuItem,
 } from "@mui/material";
 import {
   ArrowBack,
@@ -30,9 +32,12 @@ import { api } from "../api";
 import OrderItem from "../components/OrderItem";
 import DeliveryInformation from "../components/DeliveryInformation";
 import { readStored, writeStored } from "../storage";
-import { savedDetails, normalizePhone, reconcileCart, deliveryFee } from "../checkout";
+import { normalizePhone, reconcileCart, deliveryFee } from "../checkout";
+import { useCustomer } from "../context/customerContext";
+import CustomerSignIn from "../components/CustomerSignIn";
+import { addressToForm, formToAddress } from "../customerAddresses";
 
-export default function CheckoutPage({
+function VerifiedCheckout({
   cart = [],
   setCart,
   getCartTotal,
@@ -40,21 +45,25 @@ export default function CheckoutPage({
   setTrackedOrder,
   handleUpdateCartQty,
   shop,
-  onNotice,
+  customer,
+  addresses,
+  refreshCustomer,
 }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
   const isMobile = useMediaQuery("(max-width:600px)");
   const [cartExpanded, setIsCartExpanded] = useState(false);
   const isCartExpanded = !isMobile || cartExpanded;
-  const [formData, setFormData] = useState(() => savedDetails(readStored("delivery_details", null)));
-  const [rememberDetails, setRememberDetails] = useState(() => !!readStored("delivery_details", null));
+  const defaultAddress = addresses.find(address => address.isDefault);
+  const [formData, setFormData] = useState(() => addressToForm(defaultAddress, customer));
+  const [selectedAddressId, setSelectedAddressId] = useState(defaultAddress?.id || "");
+  const addressDraft = useRef(crypto.randomUUID());
+  const pendingKey = `pending_checkout:${customer.id}`;
   const [checkingCart, setCheckingCart] = useState(true);
   const [cartNotice, setCartNotice] = useState("");
-  const [storageNotice, setStorageNotice] = useState("");
   const submission = useRef(false);
   const pending = useRef((() => {
-    const value = readStored("pending_checkout", null, true);
+    const value = readStored(pendingKey, null, true);
     return value && typeof value.key === "string" && /^[a-f0-9-]{36}$/i.test(value.key) &&
       typeof value.fingerprint === "string" && /^[a-f0-9]{64}$/i.test(value.fingerprint) ? value : null;
   })());
@@ -86,20 +95,9 @@ export default function CheckoutPage({
     return () => { disposed = true; };
   }, [cart, setCart]);
 
-  const forgetDetails = () => {
-    const removed = writeStored("delivery_details", null);
-    setRememberDetails(false);
-    setFormData(savedDetails(null));
-    setStorageNotice(removed ? "Saved delivery details have been forgotten." : "Browser storage is unavailable. Clear this site's data in your browser to remove saved details.");
-  };
-  const changeRemember = checked => {
-    setRememberDetails(checked);
-    if (!checked && !writeStored("delivery_details", null))
-      setStorageNotice("Browser storage is unavailable. Clear this site's data in your browser to remove saved details.");
-  };
-
   const handleInputChange = (e) => {
     const { name, value } = e.target;
+    if (name !== "notes" && name !== "email") { setSelectedAddressId(""); addressDraft.current = crypto.randomUUID(); }
     setFormData((prev) => ({ ...prev, [name]: value }));
     if (errorMessage) setErrorMessage("");
   };
@@ -136,13 +134,16 @@ export default function CheckoutPage({
     submission.current = true;
     setIsSubmitting(true);
     try {
+      let sourceAddressId = selectedAddressId;
+      if (!sourceAddressId) {
+        const saved = await api.saveCustomerAddress({ ...formToAddress(formData, !addresses.length), clientId: addressDraft.current });
+        sourceAddressId = saved.id;
+        setSelectedAddressId(saved.id);
+        await refreshCustomer();
+      }
       const orderData = {
-        customerName: formData.name.trim(),
-        customerPhone: phone,
+        sourceAddressId,
         expectedTotal: Number(payableTotal.toFixed(2)),
-        pincode: formData.pincode.trim(),
-        customerEmail: formData.email ? formData.email.trim() : null,
-        deliveryAddress: formData.address.trim(),
         orderNotes: formData.notes ? formData.notes.trim() : null,
         items: cart.map((item) => ({
           productId: item.productId,
@@ -158,20 +159,15 @@ export default function CheckoutPage({
         const previous = await api.recoverOrder(pending.current.key);
         if (previous) {
           setCart([]); setTrackedOrder(previous); setCurrentPage("track");
-          writeStored("pending_checkout", null, true); pending.current = null;
+          writeStored(pendingKey, null, true); pending.current = null;
           return;
         }
         pending.current = null;
       }
       pending.current ||= { key: crypto.randomUUID(), fingerprint };
-      writeStored("pending_checkout", pending.current, true);
+      writeStored(pendingKey, pending.current, true);
       const response = await api.placeOrder(orderData, pending.current.key);
-      if (rememberDetails) {
-        const details = { name: formData.name.trim(), phone, email: formData.email.trim(), address: formData.address.trim(), pincode: formData.pincode.trim() };
-        if (!writeStored("delivery_details", details))
-          onNotice("Your order was placed, but this browser could not save your delivery details.");
-      }
-      writeStored("pending_checkout", null, true);
+      writeStored(pendingKey, null, true);
       pending.current = null;
       if (typeof setCart === "function") {
         setCart([]);
@@ -294,7 +290,6 @@ export default function CheckoutPage({
         </Alert>
       )}
       {cartNotice && <Alert severity="info" sx={{ mb: 2 }}>{cartNotice}</Alert>}
-      {storageNotice && <Alert severity="info" sx={{ mb: 2 }}>{storageNotice}</Alert>}
       {shop && <Alert severity="info" sx={{ mb: 2 }}>Delivery to {shop.deliveryPincodes.join(", ")} · Minimum order ₹{shop.minimumOrder} · ₹{shop.deliveryFee} delivery below ₹{shop.freeDeliveryFrom}, free from ₹{shop.freeDeliveryFrom}. Estimated delivery: {shop.estimatedDeliveryMinutes} minutes. Open {shop.openingHours}.</Alert>}
       {shop && cartTotal < shop.minimumOrder && <Alert severity="warning" sx={{ mb: 2 }}>Add ₹{(shop.minimumOrder - cartTotal).toFixed(2)} more in sweets to reach the minimum order. Delivery is charged separately.</Alert>}
 
@@ -495,15 +490,19 @@ export default function CheckoutPage({
 
         {/* RIGHT COLUMN: Delivery Details Form (50% Width / Same Row on Laptop & iPad) */}
         <Box sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+          <TextField select label="Saved delivery address" value={selectedAddressId} disabled={isSubmitting} sx={{ mb: 2 }} onChange={event => {
+            const id = event.target.value; setSelectedAddressId(id); addressDraft.current = crypto.randomUUID();
+            setFormData(addressToForm(addresses.find(address => address.id === id), customer));
+          }}>
+            <MenuItem value="">New delivery address</MenuItem>
+            {addresses.map(address => <MenuItem key={address.id} value={address.id}>{address.label || "Address"} · {address.addressLine1} · {address.pincode}</MenuItem>)}
+          </TextField>
           <DeliveryInformation
             formData={formData}
             handleInputChange={handleInputChange}
             handleSubmit={handleSubmit}
             isSubmitting={isSubmitting}
             checkingCart={checkingCart || !shop}
-            rememberDetails={rememberDetails}
-            onRememberChange={changeRemember}
-            onForgetDetails={forgetDetails}
             cartTotal={payableTotal}
             cartLength={cart.length}
           />
@@ -511,4 +510,13 @@ export default function CheckoutPage({
       </Box>
     </Container>
   );
+}
+
+export default function CheckoutPage(props) {
+  const { customer, addresses, loading, error, refresh } = useCustomer();
+  if (!props.cart?.length) return <Container maxWidth="sm"><Alert severity="info">Your cart is empty.</Alert><Button onClick={() => props.setCurrentPage("shop")}>Browse sweets</Button></Container>;
+  if (loading) return <Container><Typography>Checking your customer session...</Typography></Container>;
+  if (error) return <Container><Alert severity="error">{error}</Alert><Button onClick={() => refresh().catch(() => {})}>Retry</Button></Container>;
+  if (!customer) return <Container maxWidth="sm"><Paper variant="outlined" sx={{ p: 3, borderRadius: 3 }}><CustomerSignIn /><Button sx={{ mt: 2 }} onClick={() => props.setCurrentPage("shop")}>Continue browsing</Button></Paper></Container>;
+  return <VerifiedCheckout key={customer.id} {...props} customer={customer} addresses={addresses} refreshCustomer={refresh} />;
 }

@@ -8,7 +8,7 @@ public sealed class ApiExceptionHandler(ILogger<ApiExceptionHandler> logger) : I
 {
     public async ValueTask<bool> TryHandleAsync(HttpContext context, Exception exception, CancellationToken cancellationToken)
     {
-        var conflict = exception is DbUpdateConcurrencyException || exception is SqlException { Number: 1205 };
+        var conflict = exception is DbUpdateConcurrencyException || exception is SqlException { Number: 1205 or 50001 };
         context.Response.StatusCode = conflict ? StatusCodes.Status409Conflict : StatusCodes.Status500InternalServerError;
         if (conflict) logger.LogWarning(exception, "Concurrent update rejected.");
         else logger.LogError(exception, "Request failed. Trace {TraceId}", context.TraceIdentifier);
