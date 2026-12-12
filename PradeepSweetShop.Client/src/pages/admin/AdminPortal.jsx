@@ -3,6 +3,7 @@ import {
   Typography,
   Stack,
   Button,
+  Chip,
   IconButton,
   Tooltip,
   Avatar,
@@ -42,6 +43,8 @@ const NAV_ITEMS = [
 ];
 
 export default function AdminPortal({
+  shop,
+  setShop,
   adminUser,
   handleAdminLogout,
   adminActiveTab,
@@ -271,6 +274,15 @@ export default function AdminPortal({
           </Box>
 
           <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+            {shop && (
+              <Chip
+                size="small"
+                color={shop.isOpen === false ? "error" : "success"}
+                label={shop.isOpen === false ? "Shop Closed" : "Shop Open"}
+                onClick={() => setAdminActiveTab("dashboard")}
+                sx={{ fontWeight: 700 }}
+              />
+            )}
             <Button size="small" onClick={() => setPasswordOpen(true)}>Change password</Button>
             <Tooltip title="Go to Store">
               <IconButton aria-label="Go to store" onClick={() => setCurrentPage("home")} sx={{ color: "text.secondary" }}>
@@ -312,6 +324,9 @@ export default function AdminPortal({
         <Box sx={{ p: { xs: 2, md: 4 }, flex: 1 }}>
           {adminActiveTab === "dashboard" && (
             <AdminDashboardTab
+              shop={shop}
+              setShop={setShop}
+              onNotice={onNotice}
               orderSummary={orderSummary}
               notifications={notifications}
               setNotifications={setNotifications}

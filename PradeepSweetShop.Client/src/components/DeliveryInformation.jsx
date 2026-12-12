@@ -21,6 +21,7 @@ export default function DeliveryInformation({
   handleSubmit,
   isSubmitting = false,
   checkingCart = false,
+  shopClosed = false,
   cartTotal = 0,
   cartLength = 0,
   submitButtonText,
@@ -179,7 +180,7 @@ export default function DeliveryInformation({
           form="checkout-form"
           size="medium"
           fullWidth
-          disabled={isSubmitting || checkingCart || cartLength === 0}
+          disabled={isSubmitting || checkingCart || shopClosed || cartLength === 0}
           startIcon={
             isSubmitting ? (
               <CircularProgress size={18} color="inherit" />
@@ -202,7 +203,7 @@ export default function DeliveryInformation({
             },
           }}
         >
-          {checkingCart ? "Checking prices and availability..." : isSubmitting
+          {shopClosed ? "Shop is Currently Closed" : checkingCart ? "Checking prices and availability..." : isSubmitting
             ? "Placing Your Order..."
             : submitButtonText || `Confirm & Place Order (₹${cartTotal})`}
         </Button>

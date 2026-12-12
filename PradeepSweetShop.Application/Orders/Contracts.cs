@@ -16,6 +16,7 @@ public interface IOrderQueries
 }
 public interface IOrderStore
 {
+    Task<bool> HasVerifiedMobileAsync(Guid customerId);
     Task<CustomerAddress?> AddressAsync(Guid? addressId, Guid customerId);
     Task<string?> EmailAsync(Guid customerId);
     Task<Dictionary<int, ProductPrice>> VariantsAsync(int[] ids);

@@ -3,6 +3,7 @@ using PradeepSweetShop.Application.Customers;
 using PradeepSweetShop.Application.Orders;
 using PradeepSweetShop.Application.Reviews;
 using PradeepSweetShop.Application.Security;
+using PradeepSweetShop.Application.Shop;
 using PradeepSweetShop.Api.Hubs;
 namespace PradeepSweetShop.Api.Helpers;
 
@@ -21,6 +22,7 @@ public static class ApplicationRegistration
         services.AddScoped<IProductService, ProductService>();
         services.AddScoped<IReviewService, ReviewService>();
         services.AddScoped<IAdminAuthService, AdminAuthService>();
+        services.AddScoped<IShopService, ShopService>();
         services.AddScoped<IOrderNotifications, OrderNotifications>();
         services.AddHttpContextAccessor();
         services.AddScoped<ICustomerSessionTransport, CustomerCookieTransport>();

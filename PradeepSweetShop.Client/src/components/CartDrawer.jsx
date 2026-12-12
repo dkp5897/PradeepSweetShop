@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  Alert,
   Drawer,
   Box,
   Stack,
@@ -21,6 +22,7 @@ export default function CartDrawer({
   isCartOpen,
   setIsCartOpen,
   cart,
+  shop,
   handleUpdateCartQty,
   getCartTotal,
   setCurrentPage,
@@ -116,13 +118,19 @@ export default function CartDrawer({
               </Typography>
             </Stack>
 
-            <Typography variant="caption" sx={{ display: "block", mb: 2.5, color: "text.secondary" }}>
+            <Typography variant="caption" sx={{ display: "block", mb: 2, color: "text.secondary" }}>
               Delivery fees and the final total are shown at checkout.
             </Typography>
+            {shop && shop.isOpen === false && (
+              <Alert severity="warning" sx={{ mb: 2 }}>
+                {shop.closedMessage || "The shop is currently closed for online orders."}
+              </Alert>
+            )}
             <Button
               variant="contained"
               fullWidth
               size="large"
+              disabled={shop && shop.isOpen === false}
               onClick={() => { setIsCartOpen(false); setCurrentPage("checkout"); }}
               endIcon={<ChevronRight />}
               sx={{
@@ -134,7 +142,7 @@ export default function CartDrawer({
                 "&:hover": { background: "linear-gradient(135deg, #92400e, #d97706)" },
               }}
             >
-              Proceed to Checkout
+              {shop && shop.isOpen === false ? "Shop Currently Closed" : "Proceed to Checkout"}
             </Button>
           </Box>
         )}

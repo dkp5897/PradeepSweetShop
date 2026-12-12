@@ -47,6 +47,7 @@ const json = (method, data) => ({ method, body: JSON.stringify(data) });
 export const api = {
   getCategories: () => apiRequest("/categories"),
   getShop: () => apiRequest("/shop"),
+  updateShopStatus: (isOpen, closedMessage = null) => apiRequest("/shop/status", json("PUT", { isOpen, closedMessage })),
   getProducts: (categoryId = null, search = "", page = 1) => {
     const params = new URLSearchParams({ page, pageSize: 24 });
     if (categoryId) params.set("categoryId", categoryId);

@@ -130,7 +130,7 @@ function SignedInAccount({ customer, addresses, refresh, logout, setCurrentPage,
     </Paper>
     {editor && <AddressEditor address={editor.id ? editor : null} customer={customer} onClose={() => setEditor(null)} onSaved={refresh} />}
     <Dialog open={!!deleteTarget} onClose={busy ? undefined : () => setDeleteTarget(null)}><DialogTitle>{deleteTarget?.kind === "address" ? "Delete saved address?" : "Remove login contact?"}</DialogTitle>
-      <DialogContent>{deleteTarget?.kind === "address" ? "This removes the saved address from your account. Existing orders keep their original delivery details." : "You will no longer be able to sign in with this contact. At least one verified mobile number must remain."}</DialogContent>
+      <DialogContent>{deleteTarget?.kind === "address" ? "This removes the saved address from your account. Existing orders keep their original delivery details." : "You will no longer be able to sign in with this contact. At least one verified login contact must remain, and Cash on Delivery orders require a verified mobile number."}</DialogContent>
       <DialogActions><Button onClick={() => setDeleteTarget(null)} disabled={busy}>Cancel</Button><Button color="error" disabled={busy} onClick={remove}>Confirm</Button></DialogActions>
     </Dialog>
   </Stack>;

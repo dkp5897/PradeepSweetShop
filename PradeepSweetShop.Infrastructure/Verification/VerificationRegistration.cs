@@ -23,16 +23,32 @@ public static class VerificationRegistration
         }
         if (mode != "Providers") throw new InvalidOperationException("Configure verification delivery mode.");
 
+        var mobileProvider = configuration["CustomerAuth:MobileProvider"];
+        if (string.IsNullOrWhiteSpace(mobileProvider)) mobileProvider = "Sms";
+        if (mobileProvider is not ("Sms" or "WhatsApp" or "TwoFactor"))
+            throw new InvalidOperationException("Configure CustomerAuth:MobileProvider as Sms, WhatsApp, or TwoFactor.");
+
         services.AddSingleton(configuration.GetSection("CustomerAuth:Smtp").Get<SmtpDeliveryOptions>() ?? new());
         services.AddSingleton(configuration.GetSection("CustomerAuth:Sms").Get<SmsDeliveryOptions>() ?? new());
+        services.AddSingleton(configuration.GetSection("CustomerAuth:WhatsApp").Get<WhatsAppDeliveryOptions>() ?? new());
+        services.AddSingleton(configuration.GetSection("CustomerAuth:TwoFactor").Get<TwoFactorDeliveryOptions>() ?? new());
         services.AddTransient<SmtpVerificationDelivery>();
         services.AddHttpClient<SmsVerificationDelivery>(client => client.Timeout = TimeSpan.FromSeconds(15))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.AddHttpClient<WhatsAppVerificationDelivery>(client => client.Timeout = TimeSpan.FromSeconds(15))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.AddHttpClient<TwoFactorVerificationDelivery>(client => client.Timeout = TimeSpan.FromSeconds(15))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddTransient<IVerificationDelivery>(provider => new ChannelVerificationDelivery(
             new Dictionary<VerificationChannel, IVerificationDelivery>
             {
                 [VerificationChannel.Email] = provider.GetRequiredService<SmtpVerificationDelivery>(),
-                [VerificationChannel.Mobile] = provider.GetRequiredService<SmsVerificationDelivery>()
+                [VerificationChannel.Mobile] = mobileProvider switch
+                {
+                    "WhatsApp" => provider.GetRequiredService<WhatsAppVerificationDelivery>(),
+                    "TwoFactor" => provider.GetRequiredService<TwoFactorVerificationDelivery>(),
+                    _ => provider.GetRequiredService<SmsVerificationDelivery>()
+                }
             }));
         services.AddSingleton<IVerificationArtifactCleanup, NoVerificationArtifacts>();
         return services;

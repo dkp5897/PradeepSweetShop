@@ -24,6 +24,7 @@ public sealed class EfOrderStore(ApplicationDbContext db) : IOrderStore, IOrderQ
     public Task<Order?> OwnedAsync(int id, Guid customerId) => Items().AsNoTracking().SingleOrDefaultAsync(o => o.Id == id && o.CustomerId == customerId);
     public Task<Order> GetAsync(int id) => Items().AsNoTracking().SingleAsync(o => o.Id == id);
     public Task<Order?> ByKeyAsync(string key) => Items().AsNoTracking().SingleOrDefaultAsync(o => o.RequestKey == key);
+    public Task<bool> HasVerifiedMobileAsync(Guid customerId) => db.CustomerContacts.AnyAsync(c => c.CustomerId == customerId && c.ContactType == "Mobile");
     public Task<CustomerAddress?> AddressAsync(Guid? addressId, Guid customerId) => db.CustomerAddresses.AsNoTracking().SingleOrDefaultAsync(a => a.Id == addressId && a.CustomerId == customerId);
     public Task<string?> EmailAsync(Guid customerId) => db.CustomerContacts.Where(c => c.CustomerId == customerId && c.ContactType == "Email" && c.IsPrimary).Select(c => c.NormalizedValue).SingleOrDefaultAsync();
     public Task<Dictionary<int, ProductPrice>> VariantsAsync(int[] ids) => db.ProductPrices.AsNoTracking().Include(p => p.Product).ThenInclude(p => p!.Category).Where(p => ids.Contains(p.Id)).ToDictionaryAsync(p => p.Id);
