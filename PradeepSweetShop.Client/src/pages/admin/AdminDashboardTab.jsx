@@ -1,11 +1,17 @@
 
+import { useState } from "react";
 import {
+  Alert,
+  Chip,
+  FormControlLabel,
   Grid,
   Box,
   Typography,
   Stack,
   Paper,
   Button,
+  Switch,
+  TextField,
   useTheme,
 } from "@mui/material";
 import {
@@ -15,7 +21,9 @@ import {
   Inventory,
   Notifications as NotificationsIcon,
   ChevronRight,
+  Storefront,
 } from "@mui/icons-material";
+import { api } from "../../api";
 
 const GRADIENTS = {
   amber: "linear-gradient(135deg, #f59e0b, #b45309)",
@@ -25,6 +33,9 @@ const GRADIENTS = {
 };
 
 export default function AdminDashboardTab({
+  shop,
+  setShop,
+  onNotice,
   orderSummary,
   notifications,
   setNotifications,
@@ -32,6 +43,27 @@ export default function AdminDashboardTab({
 }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
+  const isShopOpen = shop?.isOpen !== false;
+  const [draftClosedMessage, setDraftClosedMessage] = useState(null);
+  const closedMessage = draftClosedMessage ?? (shop?.closedMessage || "");
+  const [savingStatus, setSavingStatus] = useState(false);
+  const [statusError, setStatusError] = useState("");
+
+  const handleSaveShopStatus = async (nextOpen, nextMessage = closedMessage) => {
+    if (savingStatus) return;
+    setSavingStatus(true);
+    setStatusError("");
+    try {
+      const updated = await api.updateShopStatus(nextOpen, nextOpen ? null : nextMessage.trim() || null);
+      setShop?.(updated);
+      setDraftClosedMessage(null);
+      onNotice?.(updated.isOpen ? "Shop is now OPEN for online orders." : "Shop is now CLOSED for online orders.");
+    } catch (error) {
+      setStatusError(error.message || "Could not update shop status.");
+    } finally {
+      setSavingStatus(false);
+    }
+  };
 
   const pendingCount = orderSummary.pending;
   const preparingCount = orderSummary.preparing;
@@ -46,6 +78,103 @@ export default function AdminDashboardTab({
 
   return (
     <Stack spacing={4}>
+      {/* Shop Open/Close Control */}
+      <Paper
+        elevation={0}
+        sx={{
+          p: 3,
+          borderRadius: 3,
+          border: `1px solid ${isShopOpen ? theme.palette.divider : theme.palette.error.main}`,
+          bgcolor: isDark ? "#13151e" : "#fff",
+        }}
+      >
+        <Stack spacing={2}>
+          <Stack
+            direction={{ xs: "column", sm: "row" }}
+            spacing={2}
+            sx={{ justifyContent: "space-between", alignItems: { xs: "flex-start", sm: "center" } }}
+          >
+            <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+              <Box
+                sx={{
+                  width: 42,
+                  height: 42,
+                  borderRadius: 2,
+                  bgcolor: isShopOpen ? "rgba(34,197,94,0.12)" : "rgba(239,68,68,0.12)",
+                  color: isShopOpen ? "success.main" : "error.main",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Storefront />
+              </Box>
+              <Box>
+                <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                  <Typography sx={{ fontWeight: 800, fontSize: 16, color: "text.primary" }}>
+                    Online Order Acceptance
+                  </Typography>
+                  <Chip
+                    size="small"
+                    color={isShopOpen ? "success" : "error"}
+                    label={isShopOpen ? "OPEN" : "CLOSED"}
+                    sx={{ fontWeight: 800 }}
+                  />
+                </Stack>
+                <Typography variant="caption" sx={{ color: "text.secondary" }}>
+                  {isShopOpen
+                    ? "Customers can browse and place new online orders right now."
+                    : "New online orders are paused. Existing orders and tracking stay active."}
+                </Typography>
+              </Box>
+            </Stack>
+
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={isShopOpen}
+                  disabled={savingStatus || !shop}
+                  color="success"
+                  onChange={(event) => handleSaveShopStatus(event.target.checked)}
+                />
+              }
+              label={isShopOpen ? "Shop Open" : "Shop Closed"}
+              sx={{ m: 0 }}
+            />
+          </Stack>
+
+          {statusError && (
+            <Alert severity="error" onClose={() => setStatusError("")}>
+              {statusError}
+            </Alert>
+          )}
+
+          {!isShopOpen && (
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ alignItems: { sm: "center" } }}>
+              <TextField
+                fullWidth
+                size="small"
+                label="Optional notice shown to customers while closed"
+                placeholder="e.g. Closed for festival rush — online orders resume at 5 PM"
+                value={closedMessage}
+                disabled={savingStatus}
+                onChange={(event) => setDraftClosedMessage(event.target.value)}
+                slotProps={{ htmlInput: { maxLength: 250 } }}
+              />
+              <Button
+                variant="contained"
+                size="small"
+                disabled={savingStatus}
+                onClick={() => handleSaveShopStatus(false, closedMessage)}
+                sx={{ flexShrink: 0, px: 2.5, py: 1 }}
+              >
+                Save Notice
+              </Button>
+            </Stack>
+          )}
+        </Stack>
+      </Paper>
+
       {/* Metric Cards */}
       <Grid container spacing={3}>
         {metrics.map((m) => (

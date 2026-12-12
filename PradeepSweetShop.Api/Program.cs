@@ -168,7 +168,7 @@ using (var scope = app.Services.CreateScope())
     if (app.Environment.IsDevelopment())
     {
         context.Database.EnsureCreated();
-        foreach (var script in new[] { "upgrade-orders.sql", "upgrade-customers.sql" })
+        foreach (var script in new[] { "upgrade-orders.sql", "upgrade-customers.sql", "upgrade-shop-status.sql" })
         {
             using var resource = typeof(ApplicationDbContext).Assembly.GetManifestResourceStream("PradeepSweetShop.Infrastructure.Data." + script)!;
             using var reader = new StreamReader(resource);

@@ -53,7 +53,7 @@ public sealed class CustomerVerificationService(IVerificationStore store, ICusto
         // Retain a short rolling window for delivery limits; remove old secrets.
         await store.PruneAsync(now);
         return Ok(new { challengeId = challenge.Id, expiresInSeconds = 300, resendAfterSeconds = 60,
-            message = "If this contact can be used, a verification code has been sent. Email login requires a previously linked email." });
+            message = "If this contact can be used, a verification code has been sent." });
     }
 
     public async Task<AppResult> Verify(CustomerActor actor, VerifyChallengeRequest request, CancellationToken cancellationToken = default)
@@ -89,11 +89,6 @@ public sealed class CustomerVerificationService(IVerificationStore store, ICusto
         else if (contact is not null) customer = await store.CustomerAsync(contact.CustomerId);
         else
         {
-            if (challenge.ContactType != "Mobile")
-            {
-                challenge.ConsumedAtUtc = now; await unit.SaveAsync(); await transaction.CommitAsync();
-                return BadRequest(new { message = "Create your account using mobile verification, then link this email from My account." });
-            }
             if (string.IsNullOrWhiteSpace(request.FullName) || request.FullName.Trim().Length < 2) return BadRequest(new { message = "Please provide your full name for your new account.", needsName = true });
             customer = new Customer { FullName = request.FullName.Trim() };
             store.Add(customer);

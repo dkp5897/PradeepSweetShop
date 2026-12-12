@@ -35,8 +35,8 @@ public sealed class CustomerProfileService(ICustomerProfileStore store, ICustome
         await unit.LockAsync("customer:" + actor.Id);
         var contact = await store.OwnedContactAsync(id, actor.Id);
         if (contact is null) return NotFound();
-        if (contact.ContactType == "Mobile" && (await store.ContactsAsync(actor.Id)).Count(c => c.ContactType == "Mobile") <= 1)
-            return BadRequest(new { message = "Keep at least one verified mobile number for checkout." });
+        if ((await store.ContactsAsync(actor.Id)).Count <= 1)
+            return BadRequest(new { message = "Keep at least one verified login contact on your account." });
         store.Remove(contact);
         await unit.SaveAsync();
         if (contact.IsPrimary)
