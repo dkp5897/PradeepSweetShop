@@ -61,6 +61,7 @@ export default function AdminPortal({
   orderPage,
   setOrderPage,
   orderTotal,
+  ordersLoading,
   orderSummary,
   onNotice,
 }) {
@@ -249,13 +250,13 @@ export default function AdminPortal({
         {/* Top Bar */}
         <Box
           sx={{
-            px: { xs: 2, md: 4 },
-            py: 2,
+            px: { xs: 2, md: 3 },
+            py: 1.25,
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
             flexWrap: "wrap",
-            gap: 2,
+            gap: 1.5,
             borderBottom: `1px solid ${theme.palette.divider}`,
             bgcolor: isDark ? "rgba(19,21,30,0.6)" : "rgba(255,255,255,0.6)",
             backdropFilter: "blur(10px)",
@@ -265,10 +266,10 @@ export default function AdminPortal({
           }}
         >
           <Box>
-            <Typography variant="h5" sx={{ fontWeight: 800, color: "text.primary", lineHeight: 1.2 }}>
+            <Typography variant="h6" sx={{ fontWeight: 800, color: "text.primary", lineHeight: 1.15 }}>
               {NAV_ITEMS.find((n) => n.value === adminActiveTab)?.label || "Dashboard"}
             </Typography>
-            <Typography variant="caption" sx={{ color: "text.secondary" }}>
+            <Typography variant="caption" sx={{ color: "text.secondary", fontSize: 11 }}>
               Manage your sweet shop operations
             </Typography>
           </Box>
@@ -321,7 +322,7 @@ export default function AdminPortal({
         </Box>
 
         {/* Page Content */}
-        <Box sx={{ p: { xs: 2, md: 4 }, flex: 1 }}>
+        <Box sx={{ px: { xs: 2, md: 3 }, py: { xs: 1.5, md: 2 }, flex: 1 }}>
           {adminActiveTab === "dashboard" && (
             <AdminDashboardTab
               shop={shop}
@@ -342,6 +343,8 @@ export default function AdminPortal({
               orderPage={orderPage}
               setOrderPage={setOrderPage}
               orderTotal={orderTotal}
+              ordersLoading={ordersLoading}
+              onNotice={onNotice}
             />
           )}
           {adminActiveTab === "products" && (

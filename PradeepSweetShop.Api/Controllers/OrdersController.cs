@@ -14,9 +14,21 @@ public class OrdersController(IOrderService service) : ControllerBase
 {
     [Authorize(Roles = "Admin")]
     [HttpGet]
-    public async Task<IActionResult> GetOrders([FromQuery] string? status,
-        [FromQuery] int page = 1, [FromQuery] int pageSize = 50) =>
-        (await service.GetOrders(status, page, pageSize)).ToAction(this);
+    public async Task<IActionResult> GetOrders(
+        [FromQuery] string? status,
+        [FromQuery] string? customerName,
+        [FromQuery] string? orderNumber,
+        [FromQuery] DateTime? dateFrom,
+        [FromQuery] DateTime? dateTo,
+        [FromQuery] decimal? minAmount,
+        [FromQuery] decimal? maxAmount,
+        [FromQuery] string? sortBy,
+        [FromQuery] string? sortDir,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 50) =>
+        (await service.GetOrders(new OrderListFilter(
+            status, customerName, orderNumber, dateFrom, dateTo,
+            minAmount, maxAmount, sortBy, sortDir, page, pageSize))).ToAction(this);
 
     [HttpGet("track/{orderNumber}")]
     [EnableRateLimiting("tracking")]

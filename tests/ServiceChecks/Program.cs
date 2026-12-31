@@ -84,6 +84,12 @@ Check((await orders.UpdateOrderStatus(1, new OrderStatusUpdateRequest { Status =
 await orders.UpdateOrderStatus(1, new OrderStatusUpdateRequest { Status = "Cancelled" });
 Check(orderStore.StockChanges == 2, "Repeating cancellation does not restore inventory twice");
 Check(notifications.Calls == 2 && notifications.AllAfterCommit, "Application notifications occur only after transaction commit");
+var filtered = await orders.GetOrders(new OrderListFilter(
+    Status: " Pending ", CustomerName: " Rajesh ", OrderNumber: " PSH-1 ",
+    MinAmount: 100, MaxAmount: 500, SortBy: "AMOUNT", SortDir: "asc", Page: 0, PageSize: 999));
+Check(filtered.Outcome == Outcome.Success &&
+    orderStore.LastFilter is { Status: "Pending", CustomerName: "Rajesh", OrderNumber: "PSH-1", MinAmount: 100, MaxAmount: 500, SortBy: "amount", SortDir: "asc", Page: 1, PageSize: 100 },
+    "Order service trims, normalizes, and clamps multi-criteria order list filters");
 Console.WriteLine($"Completed {passed} service/domain checks without a database.");
 
 sealed class TestUnit : IUnitOfWork
@@ -112,7 +118,7 @@ sealed class AddressStore : ICustomerAddressStore
 }
 sealed class OrderStore : IOrderStore, IOrderQueries
 {
-    public Order? Current; public int StockChanges; public bool HasVerifiedMobile = true;
+    public Order? Current; public int StockChanges; public bool HasVerifiedMobile = true; public OrderListFilter? LastFilter;
     public Task<bool> HasVerifiedMobileAsync(Guid customerId) => Task.FromResult(HasVerifiedMobile);
     public Task<CustomerAddress?> AddressAsync(Guid? id, Guid customerId) => Task.FromResult<CustomerAddress?>(null);
     public Task<string?> EmailAsync(Guid id) => Task.FromResult<string?>(null);
@@ -122,7 +128,7 @@ sealed class OrderStore : IOrderStore, IOrderQueries
     public Task<Order?> ForUpdateAsync(int id) => Task.FromResult(Current);
     public Task RestoreAsync(int id, int quantity) { StockChanges += quantity; return Task.CompletedTask; }
     public Task<Order?> ByKeyAsync(string key) => Task.FromResult<Order?>(null);
-    public Task<Page<Order>> ListAsync(string? status, int page, int pageSize) => throw new NotSupportedException();
+    public Task<Page<Order>> ListAsync(OrderListFilter filter) { LastFilter = filter; return Task.FromResult(new Page<Order>([], 0)); }
     public Task<Order?> ByNumberAsync(string number) => throw new NotSupportedException();
     public Task<object> SummaryAsync() => throw new NotSupportedException();
     public Task<Page<Order>> ForCustomerAsync(Guid id, int page) => throw new NotSupportedException();
