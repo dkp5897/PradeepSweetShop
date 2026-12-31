@@ -14,10 +14,19 @@ namespace PradeepSweetShop.Application.Orders;
 public sealed class OrderService(IOrderStore store, IOrderQueries queries, IShopStore shopStore, IUnitOfWork unit,
     ITrackingTokens tokens, ShopOptions shop, IOrderNotifications notifications) : IOrderService
 {
-    public async Task<AppResult> GetOrders(string? status,
-        int page = 1, int pageSize = 50)
+    public async Task<AppResult> GetOrders(OrderListFilter filter)
     {
-        var result = await queries.ListAsync(status, Math.Clamp(page, 1, 100000), Math.Clamp(pageSize, 1, 100));
+        var normalized = filter with
+        {
+            Status = string.IsNullOrWhiteSpace(filter.Status) ? null : filter.Status.Trim(),
+            CustomerName = string.IsNullOrWhiteSpace(filter.CustomerName) ? null : filter.CustomerName.Trim(),
+            OrderNumber = string.IsNullOrWhiteSpace(filter.OrderNumber) ? null : filter.OrderNumber.Trim(),
+            SortBy = string.IsNullOrWhiteSpace(filter.SortBy) ? "date" : filter.SortBy.Trim().ToLowerInvariant(),
+            SortDir = string.Equals(filter.SortDir, "asc", StringComparison.OrdinalIgnoreCase) ? "asc" : "desc",
+            Page = Math.Clamp(filter.Page, 1, 100000),
+            PageSize = Math.Clamp(filter.PageSize, 1, 100)
+        };
+        var result = await queries.ListAsync(normalized);
         return Ok(result.Items.Select(o => Map(o, true)), result.TotalCount);
     }
 

@@ -4,9 +4,22 @@ using PradeepSweetShop.Domain.Models;
 
 namespace PradeepSweetShop.Application.Orders;
 
+public sealed record OrderListFilter(
+    string? Status = null,
+    string? CustomerName = null,
+    string? OrderNumber = null,
+    DateTime? DateFrom = null,
+    DateTime? DateTo = null,
+    decimal? MinAmount = null,
+    decimal? MaxAmount = null,
+    string? SortBy = null,
+    string? SortDir = null,
+    int Page = 1,
+    int PageSize = 50);
+
 public interface IOrderQueries
 {
-    Task<Page<Order>> ListAsync(string? status, int page, int pageSize);
+    Task<Page<Order>> ListAsync(OrderListFilter filter);
     Task<Order?> ByNumberAsync(string number);
     Task<object> SummaryAsync();
     Task<Page<Order>> ForCustomerAsync(Guid customerId, int page);
@@ -32,7 +45,7 @@ public interface IOrderNotifications
 }
 public interface IOrderService
 {
-    Task<AppResult> GetOrders(string? status, int page = 1, int pageSize = 50);
+    Task<AppResult> GetOrders(OrderListFilter filter);
     Task<AppResult> TrackOrder(string number, string? token, bool isAdmin);
     Task<AppResult> Summary();
     Task<AppResult> PlaceOrder(Guid customerId, OrderCreateRequest request, string? requestKey);

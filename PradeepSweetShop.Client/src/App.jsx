@@ -62,13 +62,27 @@ function AppContent() {
   const [adminProducts, setAdminProducts] = useState([]);
   const [adminCategories, setAdminCategories] = useState([]);
   const [orderSummary, setOrderSummary] = useState({ pending: 0, preparing: 0, revenue: 0, products: 0 });
-  const [orderFilter, updateOrderFilter] = useState("");
+  const [orderFilter, updateOrderFilter] = useState({
+    status: "",
+    customerName: "",
+    orderNumber: "",
+    dateFrom: "",
+    dateTo: "",
+    minAmount: "",
+    maxAmount: "",
+    sortBy: "date",
+    sortDir: "desc",
+    pageSize: 5,
+  });
   const [orderPage, setOrderPage] = useState(1);
   const [orderTotal, setOrderTotal] = useState(0);
+  const [ordersLoading, setOrdersLoading] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [activeAlert, setActiveAlert] = useState(null);
   const [alertOpen, setAlertOpen] = useState(false);
   const adminRequest = useRef(0);
+  const ordersRequest = useRef(0);
+  const orderCriteria = useRef({ filter: orderFilter, page: 1 });
 
   const showStatusAlert = useCallback(message => { setActiveAlert(message); setAlertOpen(true); }, []);
   const handleAlertClose = (event, reason) => { if (reason !== "clickaway") setAlertOpen(false); };
@@ -78,7 +92,6 @@ function AppContent() {
     setAdminOrders([]); setAdminProducts([]); setAdminCategories([]);
     setCurrentPage("home");
   }, [setCurrentPage]);
-  const setOrderFilter = value => { updateOrderFilter(value); setOrderPage(1); };
 
   const fetchProducts = useCallback((catId = null, search = "", page = 1) => {
     const request = ++catalogRequest.current;
@@ -102,17 +115,49 @@ function AppContent() {
   }, []);
   const fetchShop = useCallback(() => api.getShop().then(setShop).catch(error => setCatalogError(error.message)), []);
 
+  const fetchAdminOrders = useCallback((filter = orderCriteria.current.filter, page = orderCriteria.current.page) => {
+    if (!getAdminToken()) return Promise.resolve();
+    const request = ++ordersRequest.current;
+    return api.getAdminOrders(filter, page)
+      .then(orders => {
+        if (request !== ordersRequest.current || !getAdminToken()) return;
+        setAdminOrders(orders.items);
+        setOrderTotal(orders.total);
+      })
+      .catch(error => {
+        if (request === ordersRequest.current) showStatusAlert(error.message);
+      })
+      .finally(() => {
+        if (request === ordersRequest.current) setOrdersLoading(false);
+      });
+  }, [showStatusAlert]);
+
+  const setOrderFilter = useCallback(updater => {
+    const nextFilter = typeof updater === "function" ? updater(orderCriteria.current.filter) : updater;
+    orderCriteria.current = { filter: nextFilter, page: 1 };
+    updateOrderFilter(nextFilter);
+    setOrderPage(1);
+    setOrdersLoading(true);
+    fetchAdminOrders(nextFilter, 1);
+  }, [fetchAdminOrders]);
+
+  const handleOrderPageChange = useCallback(nextPage => {
+    orderCriteria.current = { ...orderCriteria.current, page: nextPage };
+    setOrderPage(nextPage);
+    setOrdersLoading(true);
+    fetchAdminOrders(orderCriteria.current.filter, nextPage);
+  }, [fetchAdminOrders]);
+
   const fetchAdminData = useCallback(() => {
     const request = ++adminRequest.current;
     return Promise.all([
-        api.getAdminOrders(orderFilter, orderPage), api.getAdminProducts(), api.getAdminCategories(), api.getOrderSummary(), api.getShop(),
-      ]).then(([orders, prods, cats, summary, shopInfo]) => {
+        fetchAdminOrders(), api.getAdminProducts(), api.getAdminCategories(), api.getOrderSummary(), api.getShop(),
+      ]).then(([, prods, cats, summary, shopInfo]) => {
       if (request !== adminRequest.current || !getAdminToken()) return;
-      setAdminOrders(orders.items); setOrderTotal(orders.total);
       setAdminProducts(prods); setAdminCategories(cats);
       setOrderSummary(summary); setShop(shopInfo);
       }).catch(error => showStatusAlert(error.message));
-  }, [orderFilter, orderPage, showStatusAlert]);
+  }, [fetchAdminOrders, showStatusAlert]);
 
   useEffect(() => { fetchCategories(); fetchProducts(); fetchShop(); }, [fetchCategories, fetchProducts, fetchShop]);
   useEffect(() => { writeStored("sweet_cart", cart); }, [cart]);
@@ -346,8 +391,9 @@ function AppContent() {
               setNotifications={setNotifications}
               orderFilter={orderFilter}
               orderPage={orderPage}
-              setOrderPage={setOrderPage}
+              setOrderPage={handleOrderPageChange}
               orderTotal={orderTotal}
+              ordersLoading={ordersLoading}
               orderSummary={orderSummary}
               setOrderFilter={setOrderFilter}
               setCurrentPage={setCurrentPage}

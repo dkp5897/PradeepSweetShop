@@ -8,11 +8,39 @@ namespace PradeepSweetShop.Infrastructure.Data;
 public sealed class EfOrderStore(ApplicationDbContext db) : IOrderStore, IOrderQueries
 {
     private IQueryable<Order> Items(IQueryable<Order>? query = null) => (query ?? db.Orders).Include(o => o.OrderItems).ThenInclude(i => i.Product).Include(o => o.OrderItems).ThenInclude(i => i.ProductPrice);
-    public async Task<Page<Order>> ListAsync(string? status, int page, int pageSize)
+    public async Task<Page<Order>> ListAsync(OrderListFilter filter)
     {
         var query = Items().AsNoTracking();
-        if (!string.IsNullOrWhiteSpace(status)) query = query.Where(o => o.OrderStatus == status);
-        return new(await query.OrderByDescending(o => o.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(), await query.CountAsync());
+        if (!string.IsNullOrWhiteSpace(filter.Status))
+            query = query.Where(o => o.OrderStatus == filter.Status);
+        if (!string.IsNullOrWhiteSpace(filter.CustomerName))
+            query = query.Where(o => o.CustomerName.Contains(filter.CustomerName) || o.CustomerPhone.Contains(filter.CustomerName));
+        if (!string.IsNullOrWhiteSpace(filter.OrderNumber))
+            query = query.Where(o => o.OrderNumber.Contains(filter.OrderNumber));
+        if (filter.DateFrom is { } dateFrom)
+            query = query.Where(o => o.OrderDate >= dateFrom);
+        if (filter.DateTo is { } dateTo)
+            query = dateTo.TimeOfDay == TimeSpan.Zero
+                ? query.Where(o => o.OrderDate < dateTo.AddDays(1))
+                : query.Where(o => o.OrderDate <= dateTo);
+        if (filter.MinAmount is { } minAmount)
+            query = query.Where(o => o.TotalAmount >= minAmount);
+        if (filter.MaxAmount is { } maxAmount)
+            query = query.Where(o => o.TotalAmount <= maxAmount);
+
+        var asc = string.Equals(filter.SortDir, "asc", StringComparison.OrdinalIgnoreCase);
+        var ordered = filter.SortBy switch
+        {
+            "amount" => asc ? query.OrderBy(o => o.TotalAmount).ThenBy(o => o.Id) : query.OrderByDescending(o => o.TotalAmount).ThenByDescending(o => o.Id),
+            "customer" => asc ? query.OrderBy(o => o.CustomerName).ThenBy(o => o.Id) : query.OrderByDescending(o => o.CustomerName).ThenByDescending(o => o.Id),
+            "status" => asc ? query.OrderBy(o => o.OrderStatus).ThenBy(o => o.Id) : query.OrderByDescending(o => o.OrderStatus).ThenByDescending(o => o.Id),
+            "ref" => asc ? query.OrderBy(o => o.OrderNumber).ThenBy(o => o.Id) : query.OrderByDescending(o => o.OrderNumber).ThenByDescending(o => o.Id),
+            _ => asc ? query.OrderBy(o => o.OrderDate).ThenBy(o => o.Id) : query.OrderByDescending(o => o.OrderDate).ThenByDescending(o => o.Id)
+        };
+
+        return new(
+            await ordered.Skip((filter.Page - 1) * filter.PageSize).Take(filter.PageSize).ToListAsync(),
+            await query.CountAsync());
     }
     public Task<Order?> ByNumberAsync(string number) => Items().AsNoTracking().SingleOrDefaultAsync(o => o.OrderNumber == number);
     public async Task<object> SummaryAsync() => new { pending = await db.Orders.CountAsync(o => o.OrderStatus == "Pending"), preparing = await db.Orders.CountAsync(o => o.OrderStatus == "Preparing"), revenue = await db.Orders.Where(o => o.OrderStatus == "Delivered").SumAsync(o => (decimal?)o.TotalAmount) ?? 0, products = await db.Products.CountAsync() };

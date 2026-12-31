@@ -75,7 +75,28 @@ export const api = {
   getAdminReviews: (page = 1) => apiRequest(`/reviews/admin?page=${page}&pageSize=20`, { includeTotal: true }),
   approveReview: (id, approved) => apiRequest(`/reviews/${id}/approval`, json("PUT", { isApproved: approved })),
   deleteReview: id => apiRequest(`/reviews/${id}`, { method: "DELETE" }),
-  getAdminOrders: (status = "", page = 1) => apiRequest(`/orders?${new URLSearchParams({ status, page, pageSize: 50 })}`, { includeTotal: true }),
+  getAdminOrders: (filters = {}, page = 1) => {
+    const f = typeof filters === "string" ? { status: filters } : (filters || {});
+    const params = new URLSearchParams({ page, pageSize: f.pageSize || 5 });
+    if (f.status) params.set("status", f.status);
+    if (f.customerName?.trim()) params.set("customerName", f.customerName.trim());
+    if (f.orderNumber?.trim()) params.set("orderNumber", f.orderNumber.trim());
+    if (f.dateFrom) {
+      const [y, m, d] = f.dateFrom.split("-").map(Number);
+      if (y && m && d) params.set("dateFrom", new Date(y, m - 1, d, 0, 0, 0, 0).toISOString());
+    }
+    if (f.dateTo) {
+      const [y, m, d] = f.dateTo.split("-").map(Number);
+      if (y && m && d) params.set("dateTo", new Date(y, m - 1, d, 23, 59, 59, 999).toISOString());
+    }
+    if (f.minAmount !== "" && f.minAmount != null && !Number.isNaN(Number(f.minAmount)))
+      params.set("minAmount", String(f.minAmount));
+    if (f.maxAmount !== "" && f.maxAmount != null && !Number.isNaN(Number(f.maxAmount)))
+      params.set("maxAmount", String(f.maxAmount));
+    if (f.sortBy) params.set("sortBy", f.sortBy);
+    if (f.sortDir) params.set("sortDir", f.sortDir);
+    return apiRequest(`/orders?${params}`, { includeTotal: true });
+  },
   getOrderSummary: () => apiRequest("/orders/summary"),
   updateOrderStatus: (id, status) => apiRequest(`/orders/${id}/status`, json("PUT", { status })),
   customerMe: () => apiRequest("/customer/me"),
