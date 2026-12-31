@@ -75,6 +75,35 @@ try
         "Production cannot register development OTP pickup");
     await Reject(() => { new ServiceCollection().AddVerificationDelivery(Config("Typo"), production); return Task.CompletedTask; },
         "Invalid delivery configuration fails closed");
+    var invalidMobileConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+    {
+        ["CustomerAuth:DeliveryMode"] = "Providers",
+        ["CustomerAuth:MobileProvider"] = "InvalidProvider"
+    }).Build();
+    await Reject(() => { new ServiceCollection().AddVerificationDelivery(invalidMobileConfig, production); return Task.CompletedTask; },
+        "Unknown mobile provider fails closed");
+    var whatsappConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+    {
+        ["CustomerAuth:DeliveryMode"] = "Providers",
+        ["CustomerAuth:MobileProvider"] = "WhatsApp"
+    }).Build();
+    using (var whatsappProviders = new ServiceCollection().AddLogging().AddVerificationDelivery(whatsappConfig, production).BuildServiceProvider())
+    {
+        await Reject(() => whatsappProviders.GetRequiredService<IVerificationDelivery>()
+            .SendAsync(message with { Channel = VerificationChannel.Mobile, Destination = "+919876543210" }, CancellationToken.None),
+            "Missing WhatsApp Cloud API settings reject mobile delivery");
+    }
+    var twoFactorConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+    {
+        ["CustomerAuth:DeliveryMode"] = "Providers",
+        ["CustomerAuth:MobileProvider"] = "TwoFactor"
+    }).Build();
+    using (var twoFactorProviders = new ServiceCollection().AddLogging().AddVerificationDelivery(twoFactorConfig, production).BuildServiceProvider())
+    {
+        await Reject(() => twoFactorProviders.GetRequiredService<IVerificationDelivery>()
+            .SendAsync(message with { Channel = VerificationChannel.Mobile, Destination = "+919876543210" }, CancellationToken.None),
+            "Missing 2Factor settings reject mobile delivery");
+    }
     using (var providers = new ServiceCollection().AddLogging().AddVerificationDelivery(Config("Providers"), production).BuildServiceProvider())
     {
         Check(providers.GetRequiredService<IVerificationDelivery>() is ChannelVerificationDelivery,
@@ -122,6 +151,82 @@ await Reject(() => smsAdapter.SendAsync(message with { Channel = VerificationCha
 await Reject(() => new SmsVerificationDelivery(client, new SmsDeliveryOptions { Endpoint = "http://gateway.example.test", ApiKey = "test" })
     .SendAsync(message with { Channel = VerificationChannel.Mobile }, CancellationToken.None), "SMS rejects insecure endpoints");
 await Reject(() => smsAdapter.SendAsync(message, CancellationToken.None), "SMS adapter rejects email messages");
+
+var waHandler = new RecordingHandler();
+using var waClient = new HttpClient(waHandler);
+var waAdapter = new WhatsAppVerificationDelivery(waClient, new WhatsAppDeliveryOptions
+{
+    ApiVersion = "v22.0",
+    PhoneNumberId = "123456789012345",
+    AccessToken = "test-wa-token",
+    TemplateName = "login_verification_otp",
+    LanguageCode = "en_US",
+    IncludeCopyCodeButton = true
+});
+await waAdapter.SendAsync(message with { Channel = VerificationChannel.Mobile, Destination = "+919876543210" }, CancellationToken.None);
+using (var payload = JsonDocument.Parse(waHandler.Body!))
+{
+    var rootElement = payload.RootElement;
+    var template = rootElement.GetProperty("template");
+    var components = template.GetProperty("components");
+    Check(waHandler.Uri == "https://graph.facebook.com/v22.0/123456789012345/messages" &&
+        waHandler.Authorization == "Bearer test-wa-token" &&
+        rootElement.GetProperty("messaging_product").GetString() == "whatsapp" &&
+        rootElement.GetProperty("to").GetString() == "919876543210" &&
+        template.GetProperty("name").GetString() == "login_verification_otp" &&
+        template.GetProperty("language").GetProperty("code").GetString() == "en_US" &&
+        components.GetArrayLength() == 2 &&
+        components[0].GetProperty("parameters")[0].GetProperty("text").GetString() == "123456" &&
+        components[1].GetProperty("type").GetString() == "button" &&
+        components[1].GetProperty("parameters")[0].GetProperty("text").GetString() == "123456",
+        "WhatsApp Cloud API adapter sends Meta authentication template payload with copy-code button");
+}
+var waNoButton = new WhatsAppVerificationDelivery(waClient, new WhatsAppDeliveryOptions
+{
+    PhoneNumberId = "123456789012345", AccessToken = "test-wa-token",
+    TemplateName = "login_verification_otp", IncludeCopyCodeButton = false
+});
+await waNoButton.SendAsync(message with { Channel = VerificationChannel.Mobile, Destination = "+919876543210" }, CancellationToken.None);
+using (var payload = JsonDocument.Parse(waHandler.Body!))
+    Check(payload.RootElement.GetProperty("template").GetProperty("components").GetArrayLength() == 1,
+        "WhatsApp Cloud API adapter omits copy-code button when disabled");
+waHandler.Status = HttpStatusCode.BadRequest;
+await Reject(() => waAdapter.SendAsync(message with { Channel = VerificationChannel.Mobile, Destination = "+919876543210" }, CancellationToken.None),
+    "WhatsApp gateway failures propagate to the caller");
+await Reject(() => new WhatsAppVerificationDelivery(waClient, new WhatsAppDeliveryOptions
+    { ApiBaseUrl = "http://graph.facebook.com", PhoneNumberId = "123456789012345", AccessToken = "test", TemplateName = "login_otp" })
+    .SendAsync(message with { Channel = VerificationChannel.Mobile, Destination = "+919876543210" }, CancellationToken.None),
+    "WhatsApp adapter rejects insecure endpoints");
+await Reject(() => waAdapter.SendAsync(message, CancellationToken.None), "WhatsApp adapter rejects email messages");
+
+var tfHandler = new RecordingHandler { ResponseBody = """{"Status":"Success","Details":"session-1"}""" };
+using var tfClient = new HttpClient(tfHandler);
+var tfSms = new TwoFactorVerificationDelivery(tfClient, new TwoFactorDeliveryOptions { ApiKey = "abcd1234-ef56-7890" });
+await tfSms.SendAsync(message with { Channel = VerificationChannel.Mobile, Destination = "+919876543210" }, CancellationToken.None);
+Check(tfHandler.Uri == "https://2factor.in/API/V1/abcd1234-ef56-7890/SMS/919876543210/123456",
+    "2Factor SMS adapter calls the expected V1 SMS endpoint");
+var tfTemplate = new TwoFactorVerificationDelivery(tfClient, new TwoFactorDeliveryOptions
+    { ApiKey = "abcd1234-ef56-7890", TemplateName = "PradeepOTP" });
+await tfTemplate.SendAsync(message with { Channel = VerificationChannel.Mobile, Destination = "+919876543210" }, CancellationToken.None);
+Check(tfHandler.Uri == "https://2factor.in/API/V1/abcd1234-ef56-7890/SMS/919876543210/123456/PradeepOTP",
+    "2Factor SMS adapter appends template name when configured");
+var tfVoice = new TwoFactorVerificationDelivery(tfClient, new TwoFactorDeliveryOptions
+    { ApiKey = "abcd1234-ef56-7890", Channel = "VOICE" });
+await tfVoice.SendAsync(message with { Channel = VerificationChannel.Mobile, Destination = "+919876543210" }, CancellationToken.None);
+Check(tfHandler.Uri == "https://2factor.in/API/V1/abcd1234-ef56-7890/VOICE/919876543210/123456",
+    "2Factor VOICE adapter calls the expected V1 VOICE endpoint");
+tfHandler.ResponseBody = """{"Status":"Error","Details":"Invalid API Key"}""";
+await Reject(() => tfSms.SendAsync(message with { Channel = VerificationChannel.Mobile, Destination = "+919876543210" }, CancellationToken.None),
+    "2Factor JSON error status propagates to the caller");
+tfHandler.ResponseBody = """{"Status":"Success"}""";
+tfHandler.Status = HttpStatusCode.ServiceUnavailable;
+await Reject(() => tfSms.SendAsync(message with { Channel = VerificationChannel.Mobile, Destination = "+919876543210" }, CancellationToken.None),
+    "2Factor HTTP failures propagate to the caller");
+await Reject(() => new TwoFactorVerificationDelivery(tfClient, new TwoFactorDeliveryOptions
+    { ApiBaseUrl = "http://2factor.in", ApiKey = "abcd1234-ef56-7890" })
+    .SendAsync(message with { Channel = VerificationChannel.Mobile, Destination = "+919876543210" }, CancellationToken.None),
+    "2Factor adapter rejects insecure endpoints");
+await Reject(() => tfSms.SendAsync(message, CancellationToken.None), "2Factor adapter rejects email messages");
 Console.WriteLine($"Completed {passed} architecture/provider checks.");
 
 sealed class RecordingDelivery : IVerificationDelivery
@@ -136,12 +241,13 @@ sealed class RecordingHandler : HttpMessageHandler
     public string? Uri { get; private set; }
     public string? Authorization { get; private set; }
     public string? Body { get; private set; }
+    public string ResponseBody { get; set; } = "";
     public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         Uri = request.RequestUri!.ToString(); Authorization = request.Headers.Authorization?.ToString();
-        Body = await request.Content!.ReadAsStringAsync(cancellationToken);
-        return new HttpResponseMessage(Status);
+        Body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+        return new HttpResponseMessage(Status) { Content = new StringContent(ResponseBody) };
     }
 }
 sealed class TestEnvironment(string path, string name) : IHostEnvironment

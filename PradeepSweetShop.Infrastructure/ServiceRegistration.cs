@@ -5,6 +5,7 @@ using PradeepSweetShop.Application.Customers;
 using PradeepSweetShop.Application.Orders;
 using PradeepSweetShop.Application.Reviews;
 using PradeepSweetShop.Application.Security;
+using PradeepSweetShop.Application.Shop;
 using PradeepSweetShop.Infrastructure.Data;
 using PradeepSweetShop.Infrastructure.Security;
 
@@ -25,6 +26,7 @@ public static class ServiceRegistration
         services.AddScoped<ICatalogStore, EfCatalogStore>();
         services.AddScoped<IReviewStore, EfReviewStore>();
         services.AddScoped<IAdminStore, EfAdminStore>();
+        services.AddScoped<IShopStore, EfShopStore>();
         services.AddSingleton<IVerificationSecurity, VerificationSecurity>();
         services.AddSingleton<ITrackingTokens, TrackingTokens>();
         services.AddSingleton<IAdminTokens, AdminTokens>();

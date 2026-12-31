@@ -106,6 +106,10 @@ function VerifiedCheckout({
     e.preventDefault();
     if (submission.current || checkingCart || !shop) return;
     setErrorMessage("");
+    if (shop.isOpen === false) {
+      setErrorMessage(shop.closedMessage || "The shop is currently closed for online orders. Please try again later.");
+      return;
+    }
 
     if (cart.length === 0) {
       setErrorMessage("Your cart is empty. Please add sweets before placing an order.");
@@ -290,6 +294,11 @@ function VerifiedCheckout({
         </Alert>
       )}
       {cartNotice && <Alert severity="info" sx={{ mb: 2 }}>{cartNotice}</Alert>}
+      {shop && shop.isOpen === false && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {shop.closedMessage || "The shop is currently closed for online orders. Please check back during opening hours."}
+        </Alert>
+      )}
       {shop && <Alert severity="info" sx={{ mb: 2 }}>Delivery to {shop.deliveryPincodes.join(", ")} · Minimum order ₹{shop.minimumOrder} · ₹{shop.deliveryFee} delivery below ₹{shop.freeDeliveryFrom}, free from ₹{shop.freeDeliveryFrom}. Estimated delivery: {shop.estimatedDeliveryMinutes} minutes. Open {shop.openingHours}.</Alert>}
       {shop && cartTotal < shop.minimumOrder && <Alert severity="warning" sx={{ mb: 2 }}>Add ₹{(shop.minimumOrder - cartTotal).toFixed(2)} more in sweets to reach the minimum order. Delivery is charged separately.</Alert>}
 
@@ -503,11 +512,33 @@ function VerifiedCheckout({
             handleSubmit={handleSubmit}
             isSubmitting={isSubmitting}
             checkingCart={checkingCart || !shop}
+            shopClosed={shop?.isOpen === false}
             cartTotal={payableTotal}
             cartLength={cart.length}
           />
         </Box>
       </Box>
+    </Container>
+  );
+}
+
+function CheckoutMobileGate({ customer, onBrowse }) {
+  const [reauthenticate, setReauthenticate] = useState(false);
+  return (
+    <Container maxWidth="sm">
+      <Paper variant="outlined" sx={{ p: 3, borderRadius: 3 }}>
+        {reauthenticate ? (
+          <CustomerSignIn initialName={customer.fullName} onSuccess={() => setReauthenticate(false)} />
+        ) : (
+          <CustomerSignIn linking mobileOnly initialName={customer.fullName} />
+        )}
+        <Stack direction="row" spacing={1} sx={{ mt: 2, justifyContent: "space-between", flexWrap: "wrap" }}>
+          <Button size="small" onClick={() => setReauthenticate(prev => !prev)}>
+            {reauthenticate ? "Back to mobile verification" : "Signed in over 5 min ago? Re-verify first"}
+          </Button>
+          <Button size="small" onClick={onBrowse}>Continue browsing</Button>
+        </Stack>
+      </Paper>
     </Container>
   );
 }
@@ -518,5 +549,7 @@ export default function CheckoutPage(props) {
   if (loading) return <Container><Typography>Checking your customer session...</Typography></Container>;
   if (error) return <Container><Alert severity="error">{error}</Alert><Button onClick={() => refresh().catch(() => {})}>Retry</Button></Container>;
   if (!customer) return <Container maxWidth="sm"><Paper variant="outlined" sx={{ p: 3, borderRadius: 3 }}><CustomerSignIn /><Button sx={{ mt: 2 }} onClick={() => props.setCurrentPage("shop")}>Continue browsing</Button></Paper></Container>;
+  const hasVerifiedMobile = customer.contacts?.some(contact => contact.contactType === "Mobile");
+  if (!hasVerifiedMobile) return <CheckoutMobileGate customer={customer} onBrowse={() => props.setCurrentPage("shop")} />;
   return <VerifiedCheckout key={customer.id} {...props} customer={customer} addresses={addresses} refreshCustomer={refresh} />;
 }

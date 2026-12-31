@@ -41,8 +41,9 @@ before launch. Delivery time is an estimate, not a guaranteed timer.
 
 ## Database upgrade and existing orders
 
-Development startup applies `PradeepSweetShop.Infrastructure/Data/upgrade-orders.sql`
-and then `PradeepSweetShop.Infrastructure/Data/upgrade-customers.sql`.
+Development startup applies `PradeepSweetShop.Infrastructure/Data/upgrade-orders.sql`,
+`PradeepSweetShop.Infrastructure/Data/upgrade-customers.sql`, and
+`PradeepSweetShop.Infrastructure/Data/upgrade-shop-status.sql`.
 It adds nullable checkout-key/hash columns, a filtered unique key index, and a
 delivery-fee column with zero for existing records. A narrowly matched legacy
 Jilebi description copied from Rasmalai is also corrected; other descriptions

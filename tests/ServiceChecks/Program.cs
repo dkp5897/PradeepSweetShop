@@ -3,6 +3,7 @@ using PradeepSweetShop.Application.Customers;
 using PradeepSweetShop.Application.DTOs;
 using PradeepSweetShop.Application.Orders;
 using PradeepSweetShop.Application.Security;
+using PradeepSweetShop.Application.Shop;
 using PradeepSweetShop.Domain.Models;
 using PradeepSweetShop.Domain.Rules;
 
@@ -54,11 +55,25 @@ Check(CustomerContacts.Normalize("Mobile", "98765-43210") == "+919876543210" &&
     CustomerContacts.Normalize("Unsupported", "buyer@example.test") is null, "Domain contact normalization rejects unsupported types");
 
 var orderStore = new OrderStore(); var orderUnit = new TestUnit(); var notifications = new Notifications(orderUnit);
-var orders = new OrderService(orderStore, orderStore, orderUnit, new Tokens(), shop, notifications);
+var shopStore = new TestShopStore();
+var shopService = new ShopService(shopStore, orderUnit, shop, TimeProvider.System);
+var orders = new OrderService(orderStore, orderStore, shopStore, orderUnit, new Tokens(), shop, notifications);
 Check((await orders.PlaceOrder(actor.Id, new OrderCreateRequest(), "invalid")).Outcome == Outcome.Invalid && orderUnit.Transactions.Count == 0,
     "Order service rejects invalid retry keys before opening a transaction");
 Check((await orders.PlaceOrder(actor.Id, new OrderCreateRequest { SourceAddressId = foreign.Id }, Guid.NewGuid().ToString())).Outcome == Outcome.Missing && orderStore.StockChanges == 0,
     "Order service rejects missing or foreign addresses before touching inventory");
+orderStore.HasVerifiedMobile = false;
+Check((await orders.PlaceOrder(actor.Id, new OrderCreateRequest { SourceAddressId = foreign.Id }, Guid.NewGuid().ToString())).Outcome == Outcome.Forbidden && orderStore.StockChanges == 0,
+    "Order service requires a verified mobile number before placing an order");
+orderStore.HasVerifiedMobile = true;
+var closedUpdate = await shopService.UpdateStatus(new ShopStatusUpdateRequest { IsOpen = false, ClosedMessage = "  Closed for festival prep  " });
+Check(closedUpdate.Outcome == Outcome.Success && closedUpdate.Value is ShopInfoResponse { IsOpen: false, ClosedMessage: "Closed for festival prep" },
+    "Shop service persists closed status with trimmed custom message");
+Check((await orders.PlaceOrder(actor.Id, new OrderCreateRequest { SourceAddressId = foreign.Id }, Guid.NewGuid().ToString())).Outcome == Outcome.Unavailable && orderStore.StockChanges == 0,
+    "Order service rejects new orders with Unavailable when the shop is closed");
+var reopenedUpdate = await shopService.UpdateStatus(new ShopStatusUpdateRequest { IsOpen = true, ClosedMessage = "Should clear" });
+Check(reopenedUpdate.Outcome == Outcome.Success && reopenedUpdate.Value is ShopInfoResponse { IsOpen: true, ClosedMessage: null },
+    "Shop service clears closed message when reopening the shop");
 orderStore.Current = new Order { OrderNumber = "TEST", CustomerName = "Test", CustomerPhone = "9876543210", DeliveryAddress = "Test", OrderStatus = "Delivered" };
 Check((await orders.UpdateOrderStatus(1, new OrderStatusUpdateRequest { Status = "Cancelled" })).Outcome == Outcome.Conflict && orderStore.StockChanges == 0,
     "Order service rejects cancelling a delivered order without restocking");
@@ -97,7 +112,8 @@ sealed class AddressStore : ICustomerAddressStore
 }
 sealed class OrderStore : IOrderStore, IOrderQueries
 {
-    public Order? Current; public int StockChanges;
+    public Order? Current; public int StockChanges; public bool HasVerifiedMobile = true;
+    public Task<bool> HasVerifiedMobileAsync(Guid customerId) => Task.FromResult(HasVerifiedMobile);
     public Task<CustomerAddress?> AddressAsync(Guid? id, Guid customerId) => Task.FromResult<CustomerAddress?>(null);
     public Task<string?> EmailAsync(Guid id) => Task.FromResult<string?>(null);
     public Task<Dictionary<int, ProductPrice>> VariantsAsync(int[] ids) => throw new NotSupportedException();
@@ -124,4 +140,11 @@ sealed class Notifications(TestUnit unit) : IOrderNotifications
     public Task NewOrderAsync(OrderResponseDto order) => Record();
     public Task StatusChangedAsync(string number, string status, string paymentStatus) => Record();
     private Task Record() { Calls++; AllAfterCommit &= unit.Transactions.Last().Committed; return Task.CompletedTask; }
+}
+sealed class TestShopStore : IShopStore
+{
+    public ShopStatus? Current;
+    public Task<ShopStatus> GetStatusAsync() => Task.FromResult(Current ?? new ShopStatus { Id = 1, IsOpen = true });
+    public Task<ShopStatus?> FindForUpdateAsync() => Task.FromResult(Current);
+    public void Add(ShopStatus status) => Current = status;
 }

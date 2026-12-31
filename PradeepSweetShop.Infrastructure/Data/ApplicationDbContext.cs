@@ -17,11 +17,17 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<CustomerAddress> CustomerAddresses => Set<CustomerAddress>();
     public DbSet<CustomerSession> CustomerSessions => Set<CustomerSession>();
     public DbSet<VerificationChallenge> VerificationChallenges => Set<VerificationChallenge>();
+    public DbSet<ShopStatus> ShopStatuses => Set<ShopStatus>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
         CustomerSchema.Configure(modelBuilder);
+        var shopStatus = modelBuilder.Entity<ShopStatus>();
+        shopStatus.ToTable("ShopStatus", t => t.HasCheckConstraint("CK_ShopStatus_Singleton", "[Id] = 1"));
+        shopStatus.Property(s => s.Id).ValueGeneratedNever();
+        shopStatus.Property(s => s.ClosedMessage).HasMaxLength(250);
+        shopStatus.Property(s => s.RowVersion).IsRowVersion();
         modelBuilder.Entity<Order>().Property(o => o.RequestKey).HasMaxLength(64);
         modelBuilder.Entity<Order>().Property(o => o.RequestHash).HasMaxLength(64);
         modelBuilder.Entity<Order>().HasIndex(o => o.RequestKey).IsUnique()

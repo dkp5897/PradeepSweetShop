@@ -4,13 +4,14 @@ using System.Text.Json;
 using PradeepSweetShop.Application.Common;
 using PradeepSweetShop.Application.DTOs;
 using PradeepSweetShop.Application.Security;
+using PradeepSweetShop.Application.Shop;
 using PradeepSweetShop.Domain.Models;
 using PradeepSweetShop.Domain.Rules;
 using static PradeepSweetShop.Application.Common.AppResult;
 
 namespace PradeepSweetShop.Application.Orders;
 
-public sealed class OrderService(IOrderStore store, IOrderQueries queries, IUnitOfWork unit,
+public sealed class OrderService(IOrderStore store, IOrderQueries queries, IShopStore shopStore, IUnitOfWork unit,
     ITrackingTokens tokens, ShopOptions shop, IOrderNotifications notifications) : IOrderService
 {
     public async Task<AppResult> GetOrders(string? status,
@@ -57,7 +58,18 @@ public sealed class OrderService(IOrderStore store, IOrderQueries queries, IUnit
                 return Ok(Map(existing, false));
             }
 
+            var shopStatus = await shopStore.GetStatusAsync();
+            if (!shopStatus.IsOpen)
+            {
+                var closedMessage = string.IsNullOrWhiteSpace(shopStatus.ClosedMessage)
+                    ? "The shop is currently closed for online orders. Please check back during opening hours."
+                    : shopStatus.ClosedMessage;
+                return Unavailable(new { message = closedMessage });
+            }
+
             await unit.LockAsync("customer:" + customerId);
+            if (!await store.HasVerifiedMobileAsync(customerId))
+                return Forbidden(new { message = "Please verify a mobile number before placing a Cash on Delivery order.", requiresMobileVerification = true });
             var address = await store.AddressAsync(request.SourceAddressId, customerId);
             if (address is null) return NotFound(new { message = "Saved delivery address not found. Select an address from your account." });
             var customerEmail = await store.EmailAsync(customerId);
