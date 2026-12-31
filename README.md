@@ -2,6 +2,9 @@
 
 A full-stack e-commerce web application for **Pradeep Sweets House**, featuring a customer sweet shop, real-time order tracking, customer ratings & reviews, a modern admin management dashboard, and global Day/Night (Light/Dark) mode.
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the implemented application/infrastructure
+boundaries, design patterns, verification checks and remaining refactoring steps.
+
 ---
 
 ## 🌟 Key Features

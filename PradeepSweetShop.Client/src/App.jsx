@@ -10,13 +10,15 @@ import Navbar from "./components/Navbar";
 import Footer from "./components/Footer";
 import CartDrawer from "./components/CartDrawer";
 import HomePage from "./pages/HomePage";
+import CustomerProvider from "./context/CustomerProvider";
 const ShopPage = lazy(() => import("./pages/ShopPage"));
 const CheckoutPage = lazy(() => import("./pages/CheckoutPage"));
 const OrderTrackingPage = lazy(() => import("./pages/OrderTrackingPage"));
 const AdminLoginPage = lazy(() => import("./pages/admin/AdminLoginPage"));
 const AdminPortal = lazy(() => import("./pages/admin/AdminPortal"));
+const CustomerAccountPage = lazy(() => import("./pages/CustomerAccountPage"));
 
-const PAGES = new Set(["home", "shop", "checkout", "track", "admin-login", "admin"]);
+const PAGES = new Set(["home", "shop", "checkout", "track", "admin-login", "admin", "account"]);
 const route = () => {
   const page = window.location.hash.slice(2).split("?")[0];
   return PAGES.has(page) ? page : "home";
@@ -103,12 +105,12 @@ function AppContent() {
   const fetchAdminData = useCallback(() => {
     const request = ++adminRequest.current;
     return Promise.all([
-        api.getAdminOrders(orderFilter, orderPage), api.getAdminProducts(), api.getAdminCategories(), api.getOrderSummary(),
-      ]).then(([orders, prods, cats, summary]) => {
+        api.getAdminOrders(orderFilter, orderPage), api.getAdminProducts(), api.getAdminCategories(), api.getOrderSummary(), api.getShop(),
+      ]).then(([orders, prods, cats, summary, shopInfo]) => {
       if (request !== adminRequest.current || !getAdminToken()) return;
       setAdminOrders(orders.items); setOrderTotal(orders.total);
       setAdminProducts(prods); setAdminCategories(cats);
-      setOrderSummary(summary);
+      setOrderSummary(summary); setShop(shopInfo);
       }).catch(error => showStatusAlert(error.message));
   }, [orderFilter, orderPage, showStatusAlert]);
 
@@ -253,6 +255,12 @@ function AppContent() {
 
         {/* Page Content */}
         <Box sx={{ flexGrow: 1, py: currentPage === "home" || isAdmin ? 0 : 4 }}>
+          {!isAdmin && shop && shop.isOpen === false && (
+            <Alert severity="warning" variant="filled" sx={{ borderRadius: 0, justifyContent: "center" }}>
+              {shop.closedMessage || "We are currently closed for online orders. Please check back during opening hours."}
+              {shop.openingHours ? ` · Hours: ${shop.openingHours}` : ""}
+            </Alert>
+          )}
           {catalogError && !isAdmin && <Alert severity="error" sx={{ m: 2 }} action={<Button color="inherit" onClick={() => { fetchShop(); fetchCategories(); startCatalogLoad(catalogCriteria.current.category, catalogCriteria.current.search, catalogPage); }}>Retry</Button>}>{catalogError}</Alert>}
           <Suspense fallback={<Box sx={{ p: 6, textAlign: "center" }}><CircularProgress aria-label="Loading page" /></Box>}>
           {currentPage === "home" && (
@@ -311,6 +319,7 @@ function AppContent() {
               connectionStatus={trackingConnection}
             />
           )}
+          {currentPage === "account" && <CustomerAccountPage setCurrentPage={setCurrentPage} setTrackedOrder={setTrackedOrder} />}
 
           {(currentPage === "admin-login" || (currentPage === "admin" && !adminToken)) && (
             <AdminLoginPage
@@ -323,6 +332,8 @@ function AppContent() {
           {currentPage === "admin" && adminToken && (
             <AdminPortal
               onNotice={showStatusAlert}
+              shop={shop}
+              setShop={setShop}
               adminUser={adminUser}
               handleAdminLogout={handleAdminLogout}
               adminActiveTab={adminActiveTab}
@@ -353,6 +364,7 @@ function AppContent() {
           isCartOpen={isCartOpen}
           setIsCartOpen={setIsCartOpen}
           cart={cart}
+          shop={shop}
           handleUpdateCartQty={handleUpdateCartQty}
           getCartTotal={getCartTotal}
           setCurrentPage={setCurrentPage}
@@ -366,7 +378,7 @@ function AppContent() {
 export default function App() {
   return (
     <ThemeModeProvider>
-      <AppContent />
+      <CustomerProvider><AppContent /></CustomerProvider>
     </ThemeModeProvider>
   );
 }

@@ -1,3 +1,11 @@
 <Solution>
+  <Folder Name="/tests/">
+    <Project Path="tests/ApiChecks/ApiChecks.csproj" />
+    <Project Path="tests/ArchitectureChecks/ArchitectureChecks.csproj" />
+    <Project Path="tests/ServiceChecks/ServiceChecks.csproj" />
+  </Folder>
   <Project Path="PradeepSweetShop.Api/PradeepSweetShop.Api.csproj" />
+  <Project Path="PradeepSweetShop.Application/PradeepSweetShop.Application.csproj" />
+  <Project Path="PradeepSweetShop.Domain/PradeepSweetShop.Domain.csproj" />
+  <Project Path="PradeepSweetShop.Infrastructure/PradeepSweetShop.Infrastructure.csproj" />
 </Solution>
