@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Box,
   Typography,
@@ -8,10 +8,11 @@ import {
   FormControl,
   InputLabel,
   Button,
+  IconButton,
   Rating,
   useTheme,
 } from "@mui/material";
-import { ShoppingCart, Star } from "@mui/icons-material";
+import { ShoppingCart, Star, ChevronLeft, ChevronRight } from "@mui/icons-material";
 import ProductReviewModal from "./ProductReviewModal";
 
 const PLACEHOLDER_GRADIENT =
@@ -21,6 +22,28 @@ export default function ProductCard({ product, handleAddToCart, onVariantChange,
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const galleryRef = useRef(null);
+
+  const gallery = product.images?.length
+    ? product.images.map((img) => img.url)
+    : (product.imageUrl ? [product.imageUrl] : []);
+  const hasMultipleImages = gallery.length > 1;
+
+  const scrollToImage = (index) => {
+    const wrapped = (index + gallery.length) % gallery.length;
+    setActiveImageIndex(wrapped);
+    if (galleryRef.current) {
+      galleryRef.current.scrollTo({ left: wrapped * galleryRef.current.clientWidth, behavior: "smooth" });
+    }
+  };
+
+  const handleGalleryScroll = () => {
+    const el = galleryRef.current;
+    if (!el || !el.clientWidth) return;
+    const nextIndex = Math.round(el.scrollLeft / el.clientWidth);
+    if (nextIndex !== activeImageIndex) setActiveImageIndex(nextIndex);
+  };
 
   const currentVariant = product.selectedVariant;
   const isOutOfStock =
@@ -48,7 +71,7 @@ export default function ProductCard({ product, handleAddToCart, onVariantChange,
           },
         }}
       >
-        {/* IMAGE ZONE */}
+        {/* IMAGE ZONE (Scrollable/swipeable gallery when multiple photos exist) */}
         <Box
           sx={{
             position: "relative",
@@ -56,20 +79,47 @@ export default function ProductCard({ product, handleAddToCart, onVariantChange,
             flexShrink: 0,
             overflow: "hidden",
             bgcolor: isDark ? "#1e1a12" : "#fef3c7",
+            "&:hover .gallery-arrow": { opacity: 1 },
           }}
         >
-          {product.imageUrl ? (
+          {gallery.length > 0 ? (
             <Box
-              component="img"
-              loading="lazy"
-              decoding="async"
-              width={400}
-              height={200}
-              src={product.imageUrl}
-              alt={product.name}
-              sx={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "center", display: "block" }}
-              onError={(e) => { e.currentTarget.style.display = "none"; }}
-            />
+              ref={galleryRef}
+              onScroll={hasMultipleImages ? handleGalleryScroll : undefined}
+              sx={{
+                display: "flex",
+                width: "100%",
+                height: "100%",
+                overflowX: hasMultipleImages ? "auto" : "hidden",
+                overflowY: "hidden",
+                scrollSnapType: "x mandatory",
+                scrollbarWidth: "none",
+                "&::-webkit-scrollbar": { display: "none" },
+              }}
+            >
+              {gallery.map((src, idx) => (
+                <Box
+                  key={`${src}-${idx}`}
+                  component="img"
+                  loading={idx === 0 ? "eager" : "lazy"}
+                  decoding="async"
+                  width={400}
+                  height={200}
+                  src={src}
+                  alt={`${product.name} view ${idx + 1}`}
+                  sx={{
+                    width: "100%",
+                    height: "100%",
+                    flexShrink: 0,
+                    scrollSnapAlign: "start",
+                    objectFit: "cover",
+                    objectPosition: "center",
+                    display: "block",
+                  }}
+                  onError={(e) => { e.currentTarget.style.display = "none"; }}
+                />
+              ))}
+            </Box>
           ) : (
             <Box
               sx={{
@@ -86,7 +136,72 @@ export default function ProductCard({ product, handleAddToCart, onVariantChange,
           )}
 
           {/* Gradient overlay */}
-          <Box sx={{ position: "absolute", inset: 0, background: "linear-gradient(to top, rgba(0,0,0,0.3) 0%, transparent 50%)" }} />
+          <Box sx={{ position: "absolute", inset: 0, pointerEvents: "none", background: "linear-gradient(to top, rgba(0,0,0,0.35) 0%, transparent 50%)" }} />
+
+          {/* Multi-image navigation controls */}
+          {hasMultipleImages && !isOutOfStock && (
+            <>
+              <IconButton
+                className="gallery-arrow"
+                size="small"
+                aria-label="Previous photo"
+                onClick={(e) => { e.stopPropagation(); scrollToImage(activeImageIndex - 1); }}
+                sx={{
+                  position: "absolute", left: 6, top: "50%", transform: "translateY(-50%)",
+                  bgcolor: "rgba(0,0,0,0.45)", color: "#fff", width: 28, height: 28,
+                  opacity: { xs: 0.9, md: 0 }, transition: "opacity 0.2s",
+                  "&:hover": { bgcolor: "rgba(0,0,0,0.7)" },
+                }}
+              >
+                <ChevronLeft fontSize="small" />
+              </IconButton>
+              <IconButton
+                className="gallery-arrow"
+                size="small"
+                aria-label="Next photo"
+                onClick={(e) => { e.stopPropagation(); scrollToImage(activeImageIndex + 1); }}
+                sx={{
+                  position: "absolute", right: 6, top: "50%", transform: "translateY(-50%)",
+                  bgcolor: "rgba(0,0,0,0.45)", color: "#fff", width: 28, height: 28,
+                  opacity: { xs: 0.9, md: 0 }, transition: "opacity 0.2s",
+                  "&:hover": { bgcolor: "rgba(0,0,0,0.7)" },
+                }}
+              >
+                <ChevronRight fontSize="small" />
+              </IconButton>
+              <Chip
+                label={`${activeImageIndex + 1}/${gallery.length}`}
+                size="small"
+                sx={{
+                  position: "absolute", top: 10, right: 10, height: 20, fontSize: 10, fontWeight: 700,
+                  bgcolor: "rgba(0,0,0,0.55)", color: "#fff", backdropFilter: "blur(4px)",
+                }}
+              />
+              <Box
+                sx={{
+                  position: "absolute", bottom: 8, left: "50%", transform: "translateX(-50%)",
+                  display: "flex", gap: 0.75, zIndex: 1,
+                }}
+              >
+                {gallery.map((_, idx) => (
+                  <Box
+                    key={idx}
+                    role="button"
+                    aria-label={`View photo ${idx + 1}`}
+                    onClick={(e) => { e.stopPropagation(); scrollToImage(idx); }}
+                    sx={{
+                      width: idx === activeImageIndex ? 16 : 6,
+                      height: 6,
+                      borderRadius: 3,
+                      bgcolor: idx === activeImageIndex ? "#fff" : "rgba(255,255,255,0.55)",
+                      cursor: "pointer",
+                      transition: "all 0.2s ease",
+                    }}
+                  />
+                ))}
+              </Box>
+            </>
+          )}
 
           {/* Category badge */}
           <Box sx={{ position: "absolute", top: 10, left: 10 }}>

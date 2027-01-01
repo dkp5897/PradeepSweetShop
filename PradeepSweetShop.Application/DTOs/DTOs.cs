@@ -42,6 +42,13 @@ public class ProductPriceDto
     public bool IsAvailable { get; set; } = true;
 }
 
+public class ProductImageDto
+{
+    public int Id { get; set; }
+    public required string Url { get; set; }
+    public int SortOrder { get; set; }
+}
+
 public class ProductResponseDto
 {
     public int Id { get; set; }
@@ -54,9 +61,10 @@ public class ProductResponseDto
     public double AverageRating { get; set; }
     public int ReviewCount { get; set; }
     public List<ProductPriceDto> Prices { get; set; } = [];
+    public List<ProductImageDto> Images { get; set; } = [];
 }
 
-public class ProductCreateUpdateRequest
+public class ProductCreateUpdateRequest : IValidatableObject
 {
     [Required, StringLength(200)]
     public required string Name { get; set; }
@@ -64,11 +72,36 @@ public class ProductCreateUpdateRequest
     public string? Description { get; set; }
     [Range(1, int.MaxValue)]
     public int CategoryId { get; set; }
-    [StringLength(2000), Url]
-    public string? ImageUrl { get; set; }
+    [MaxLength(8)]
+    public List<string>? ImageUrls { get; set; }
     public bool IsActive { get; set; } = true;
     [Required, MinLength(1), MaxLength(20)]
     public List<ProductPriceDto> Prices { get; set; } = [];
+
+    public static bool IsAllowedImagePath(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || url.Length > 2000) return false;
+        var trimmed = url.Trim();
+        if (trimmed.StartsWith("/uploads/", StringComparison.OrdinalIgnoreCase) && !trimmed.Contains("..", StringComparison.Ordinal))
+            return true;
+        return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+            (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp);
+    }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (ImageUrls is not null)
+        {
+            foreach (var url in ImageUrls)
+            {
+                if (!IsAllowedImagePath(url))
+                {
+                    yield return new ValidationResult("Each product image must be a valid uploaded image path.", [nameof(ImageUrls)]);
+                    break;
+                }
+            }
+        }
+    }
 }
 
 // --- REVIEW DTOs ---

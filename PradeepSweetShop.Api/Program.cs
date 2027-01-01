@@ -17,9 +17,22 @@ using PradeepSweetShop.Domain.Models;
 using PradeepSweetShop.Infrastructure;
 using PradeepSweetShop.Infrastructure.Data;
 using PradeepSweetShop.Infrastructure.Security;
+using PradeepSweetShop.Infrastructure.Storage;
 using PradeepSweetShop.Infrastructure.Verification;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// ============================================================================
+// 0. DAILY ROLLING FILE LOGGING (LOGS/API-YYYY-MM-DD.LOG)
+// ============================================================================
+// Persists application logs (Information+) and framework warnings/errors to
+// `PradeepSweetShop.Api/Logs/` (git-ignored), keeping 30 days of history.
+var logDirectory = builder.Configuration["Logging:File:Directory"];
+if (string.IsNullOrWhiteSpace(logDirectory))
+{
+    logDirectory = Path.Combine(builder.Environment.ContentRootPath, "Logs");
+}
+builder.Logging.AddProvider(new FileLoggerProvider(logDirectory));
 
 // ============================================================================
 // 1. JWT SIGNING SECRET (ADMIN AUTHENTICATION & ORDER TRACKING TOKENS)
@@ -96,6 +109,7 @@ if (!builder.Environment.IsDevelopment() && builder.Configuration["CustomerAuth:
 
 builder.Services.AddSingleton<CustomerSecurity>();
 builder.Services.AddVerificationDelivery(builder.Configuration, builder.Environment);
+builder.Services.AddProductImageStorage(builder.Configuration, builder.Environment, builder.Environment.WebRootPath);
 
 // ============================================================================
 // 4. ANTIFORGERY (CSRF PROTECTION) & DATA PROTECTION KEYS
@@ -314,6 +328,7 @@ app.Use(async (context, next) =>
     await next();
 });
 
+app.UseStaticFiles();
 app.UseCors("CorsPolicy");
 app.UseAuthentication();
 app.UseAuthorization();
@@ -340,7 +355,8 @@ using (var scope = app.Services.CreateScope())
         {
             "upgrade-orders.sql",
             "upgrade-customers.sql",
-            "upgrade-shop-status.sql"
+            "upgrade-shop-status.sql",
+            "upgrade-product-images.sql"
         };
 
         foreach (var script in upgradeScripts)

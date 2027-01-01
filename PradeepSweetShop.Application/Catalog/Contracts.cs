@@ -17,9 +17,11 @@ public interface ICatalogStore
     Task<Product?> ProductAsync(int id);
     Task<bool> ProductHasOrdersAsync(int id);
     Task<bool> VariantHasOrdersAsync(int id);
+    Task<bool> ImageUrlInUseAsync(string url);
     void Add(Product product);
     void Remove(Product product);
     void Remove(ProductPrice variant);
+    void Remove(ProductImage image);
 }
 public interface ICategoryService
 {

@@ -12,12 +12,19 @@ public sealed class EfCatalogStore(ApplicationDbContext context) : ICatalogStore
     public Task<bool> CategoryHasProductsAsync(int id) => context.Products.AnyAsync(p => p.CategoryId == id);
     public void Add(Category category) => context.Categories.Add(category);
     public void Remove(Category category) => context.Categories.Remove(category);
-    public Task<Product?> ProductAsync(int id) => context.Products.Include(p => p.Prices).Include(p => p.Category).Include(p => p.Reviews).FirstOrDefaultAsync(p => p.Id == id);
+    public Task<Product?> ProductAsync(int id) => context.Products
+        .Include(p => p.Prices)
+        .Include(p => p.Category)
+        .Include(p => p.Reviews)
+        .Include(p => p.Images)
+        .FirstOrDefaultAsync(p => p.Id == id);
     public Task<bool> ProductHasOrdersAsync(int id) => context.OrderItems.AnyAsync(o => o.ProductId == id);
     public Task<bool> VariantHasOrdersAsync(int id) => context.OrderItems.AnyAsync(o => o.ProductPriceId == id);
+    public Task<bool> ImageUrlInUseAsync(string url) => context.ProductImages.AnyAsync(i => i.Url == url);
     public void Add(Product product) => context.Products.Add(product);
     public void Remove(Product product) => context.Products.Remove(product);
     public void Remove(ProductPrice variant) => context.ProductPrices.Remove(variant);
+    public void Remove(ProductImage image) => context.ProductImages.Remove(image);
     public async Task<Page<ProductResponseDto>> ProductsAsync(int? categoryId, string? search, int page, int pageSize)
     {
 
@@ -68,6 +75,15 @@ public sealed class EfCatalogStore(ApplicationDbContext context) : ICatalogStore
                         Price = pr.Price,
                         StockQuantity = pr.StockQuantity,
                         IsAvailable = pr.IsAvailable
+                    }).ToList(),
+                Images = p.Images
+                    .OrderBy(i => i.SortOrder)
+                    .ThenBy(i => i.Id)
+                    .Select(i => new ProductImageDto
+                    {
+                        Id = i.Id,
+                        Url = i.Url,
+                        SortOrder = i.SortOrder
                     }).ToList()
             })
             .ToListAsync();
@@ -102,7 +118,16 @@ public sealed class EfCatalogStore(ApplicationDbContext context) : ICatalogStore
                     Price = pr.Price,
                     StockQuantity = pr.StockQuantity,
                     IsAvailable = pr.IsAvailable
-                }).ToList()
+                }).ToList(),
+                Images = p.Images
+                    .OrderBy(i => i.SortOrder)
+                    .ThenBy(i => i.Id)
+                    .Select(i => new ProductImageDto
+                    {
+                        Id = i.Id,
+                        Url = i.Url,
+                        SortOrder = i.SortOrder
+                    }).ToList()
             })
             .ToListAsync();
 

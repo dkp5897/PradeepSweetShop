@@ -75,6 +75,10 @@ read its tracking information. Keep them out of logs and public messages.
 - Configure `ConnectionStrings__DefaultConnection` and production
   `Cors__AllowedOrigins__0` for your actual storefront origin. The default
   production CORS policy grants no cross-origin access.
+- Product image uploads (`POST /api/products/upload-image`):
+  - `ImageStorage__Provider=Cloudinary` (recommended for production; default `Local` stores under `wwwroot/uploads/products/`).
+  - `ImageStorage__Cloudinary__CloudName`, `ImageStorage__Cloudinary__ApiKey`, and `ImageStorage__Cloudinary__ApiSecret` (keep secret out of source control).
+  - Optional: `ImageStorage__Cloudinary__Folder` (default `pradeep-sweets/products`) and `ImageStorage__Cloudinary__Transformation` (default `f_auto,q_auto,w_800,h_400,c_fill`).
 - Serve the frontend over HTTPS. Reverse-proxy `/api` and `/hubs` to the API and
   enable WebSocket upgrades. Restrict access to the API's internal listener.
   Configure trusted proxy forwarding and client-IP handling for the chosen host

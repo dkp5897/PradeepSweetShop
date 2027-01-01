@@ -13,4 +13,5 @@ public class Product
 
     public ICollection<ProductPrice> Prices { get; set; } = new List<ProductPrice>();
     public ICollection<ProductReview> Reviews { get; set; } = new List<ProductReview>();
+    public ICollection<ProductImage> Images { get; set; } = new List<ProductImage>();
 }

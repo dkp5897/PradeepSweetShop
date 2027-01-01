@@ -3,7 +3,7 @@ using PradeepSweetShop.Application.DTOs;
 using PradeepSweetShop.Domain.Models;
 using static PradeepSweetShop.Application.Common.AppResult;
 namespace PradeepSweetShop.Application.Catalog;
-public sealed class ProductService(ICatalogStore store, IUnitOfWork unit) : IProductService
+public sealed class ProductService(ICatalogStore store, IUnitOfWork unit, IProductImageStorage imageStorage) : IProductService
 {
     // GET: api/products (Public - Active products and active price variants)
     public async Task<AppResult> GetProducts(int? categoryId, string? search, int page = 1, int pageSize = 24)
@@ -47,7 +47,11 @@ public sealed class ProductService(ICatalogStore store, IUnitOfWork unit) : IPro
                 Price = pr.Price,
                 StockQuantity = pr.StockQuantity,
                 IsAvailable = pr.IsAvailable
-            })]
+            })],
+            Images = [.. product.Images
+                .OrderBy(i => i.SortOrder)
+                .ThenBy(i => i.Id)
+                .Select(i => new ProductImageDto { Id = i.Id, Url = i.Url, SortOrder = i.SortOrder })]
         };
 
         return Ok(dto);
@@ -72,12 +76,13 @@ public sealed class ProductService(ICatalogStore store, IUnitOfWork unit) : IPro
             return BadRequest(new { message = "Invalid category." });
         }
 
+        var normalizedImages = NormalizeImages(request);
         var product = new Product
         {
             Name = request.Name,
             Description = request.Description,
             CategoryId = request.CategoryId,
-            ImageUrl = request.ImageUrl,
+            ImageUrl = normalizedImages.FirstOrDefault(),
             IsActive = request.IsActive,
             Prices = [.. request.Prices.Select(p => new ProductPrice
             {
@@ -85,6 +90,11 @@ public sealed class ProductService(ICatalogStore store, IUnitOfWork unit) : IPro
                 Price = p.Price,
                 StockQuantity = p.StockQuantity,
                 IsAvailable = p.IsAvailable
+            })],
+            Images = [.. normalizedImages.Select((url, index) => new ProductImage
+            {
+                Url = url,
+                SortOrder = index
             })]
         };
 
@@ -127,11 +137,27 @@ public sealed class ProductService(ICatalogStore store, IUnitOfWork unit) : IPro
             return Conflict(new { message = "Stock changed while you were editing. Reopen this product to load the current stock." });
         if (request.Prices.Where(p => p.Id != 0).GroupBy(p => p.Id).Any(g => g.Count() > 1))
             return BadRequest(new { message = "Duplicate pack sizes are not allowed." });
+        var normalizedImages = NormalizeImages(request);
+        var removedUrls = product.Images
+            .Select(i => i.Url)
+            .Where(url => !normalizedImages.Contains(url, StringComparer.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
         product.Name = request.Name;
         product.Description = request.Description;
         product.CategoryId = request.CategoryId;
-        product.ImageUrl = request.ImageUrl;
+        product.ImageUrl = normalizedImages.FirstOrDefault();
         product.IsActive = request.IsActive;
+
+        // Replace product gallery ordering while preserving existing rows where URLs match.
+        foreach (var existing in product.Images.ToList())
+        {
+            store.Remove(existing);
+        }
+        for (var i = 0; i < normalizedImages.Count; i++)
+        {
+            product.Images.Add(new ProductImage { Url = normalizedImages[i], SortOrder = i });
+        }
 
         // Manage price variants:
         // Identify deleted variants (those in database but not in request)
@@ -179,6 +205,7 @@ public sealed class ProductService(ICatalogStore store, IUnitOfWork unit) : IPro
         }
 
         await unit.SaveAsync();
+        await DeleteUnusedImagesAsync(removedUrls);
         return Ok(new { message = "Product updated successfully." });
     }
 
@@ -201,8 +228,32 @@ public sealed class ProductService(ICatalogStore store, IUnitOfWork unit) : IPro
             return Ok(new { message = "Product has order history. Deactivated instead of deleted.", deactivated = true });
         }
 
+        var removedUrls = product.Images
+            .Select(i => i.Url)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
         store.Remove(product);
         await unit.SaveAsync();
+        await DeleteUnusedImagesAsync(removedUrls);
         return Ok(new { message = "Product deleted successfully.", deleted = true });
     }
+
+    private async Task DeleteUnusedImagesAsync(IEnumerable<string> urls)
+    {
+        foreach (var url in urls)
+        {
+            if (!await store.ImageUrlInUseAsync(url))
+            {
+                await imageStorage.DeleteAsync(url);
+            }
+        }
+    }
+
+    private static List<string> NormalizeImages(ProductCreateUpdateRequest request) =>
+        (request.ImageUrls ?? [])
+            .Where(url => !string.IsNullOrWhiteSpace(url))
+            .Select(url => url.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(8)
+            .ToList();
 }

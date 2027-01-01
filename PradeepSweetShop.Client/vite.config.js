@@ -10,6 +10,7 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': 'http://localhost:5049',
+      '/uploads': 'http://localhost:5049',
       '/hubs': { target: 'http://localhost:5049', ws: true },
     },
   },

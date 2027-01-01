@@ -5,7 +5,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using PradeepSweetShop.Application.Catalog;
 using PradeepSweetShop.Application.Verification;
+using PradeepSweetShop.Infrastructure.Storage;
 using PradeepSweetShop.Infrastructure.Verification;
 
 var root = Path.GetFullPath(args.Length > 0 ? args[0] : Directory.GetCurrentDirectory());
@@ -227,6 +229,88 @@ await Reject(() => new TwoFactorVerificationDelivery(tfClient, new TwoFactorDeli
     .SendAsync(message with { Channel = VerificationChannel.Mobile, Destination = "+919876543210" }, CancellationToken.None),
     "2Factor adapter rejects insecure endpoints");
 await Reject(() => tfSms.SendAsync(message, CancellationToken.None), "2Factor adapter rejects email messages");
+
+var imgProdEnv = new TestEnvironment(root, Environments.Production);
+var invalidImgConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+{
+    ["ImageStorage:Provider"] = "UnknownStorage"
+}).Build();
+await Reject(() => { new ServiceCollection().AddProductImageStorage(invalidImgConfig, imgProdEnv); return Task.CompletedTask; },
+    "Unknown image storage provider fails closed");
+var cloudinaryConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+{
+    ["ImageStorage:Provider"] = "Cloudinary"
+}).Build();
+using (var cloudServices = new ServiceCollection().AddProductImageStorage(cloudinaryConfig, imgProdEnv).BuildServiceProvider())
+{
+    await Reject(async () =>
+    {
+        using var sample = new MemoryStream([1, 2, 3]);
+        await cloudServices.GetRequiredService<IProductImageStorage>().UploadAsync(sample, "test.webp", "image/webp", ".webp", CancellationToken.None);
+    }, "Missing Cloudinary credentials reject image upload");
+}
+var cloudHandler = new RecordingHandler
+{
+    ResponseBody = """{"secure_url":"https://res.cloudinary.com/demo-shop/image/upload/v1234/pradeep-sweets/products/abc.jpg"}"""
+};
+using var cloudClient = new HttpClient(cloudHandler);
+var cloudStorage = new CloudinaryProductImageStorage(cloudClient, new CloudinaryStorageOptions
+{
+    CloudName = "demo-shop",
+    ApiKey = "test-api-key",
+    ApiSecret = "test-api-secret",
+    Folder = "pradeep-sweets/products",
+    Transformation = "f_auto,q_auto,w_800,h_400,c_fill"
+}, TimeProvider.System);
+using (var sample = new MemoryStream([1, 2, 3]))
+{
+    var uploadedUrl = await cloudStorage.UploadAsync(
+        sample,
+        "sweet.jpg",
+        "image/jpeg",
+        ".jpg",
+        CancellationToken.None,
+        new ProductImageMetadata(7, "Kaju Katli"));
+    Check(cloudHandler.Uri == "https://api.cloudinary.com/v1_1/demo-shop/image/upload" &&
+        cloudHandler.Body is not null &&
+        cloudHandler.Body.Contains("test-api-key", StringComparison.Ordinal) &&
+        cloudHandler.Body.Contains("signature", StringComparison.Ordinal) &&
+        cloudHandler.Body.Contains("product-7,kaju-katli", StringComparison.Ordinal) &&
+        cloudHandler.Body.Contains("product_id=7|product_name=Kaju Katli", StringComparison.Ordinal) &&
+        !cloudHandler.Body.Contains("test-api-secret", StringComparison.Ordinal) &&
+        uploadedUrl == "https://res.cloudinary.com/demo-shop/image/upload/f_auto,q_auto,w_800,h_400,c_fill/v1234/pradeep-sweets/products/abc.jpg",
+        "Cloudinary adapter uploads with signature, tags, and context without exposing secret and injects WebP/resize transform");
+}
+cloudHandler.Status = HttpStatusCode.BadRequest;
+await Reject(async () =>
+{
+    using var sample = new MemoryStream([1, 2, 3]);
+    await cloudStorage.UploadAsync(sample, "sweet.jpg", "image/jpeg", ".jpg", CancellationToken.None);
+}, "Cloudinary upload failures propagate to the caller");
+cloudHandler.Status = HttpStatusCode.OK;
+cloudHandler.ResponseBody = """{"result":"ok"}""";
+Check(CloudinaryProductImageStorage.ExtractPublicId(
+    "https://res.cloudinary.com/demo-shop/image/upload/f_auto,q_auto,w_800,h_400,c_fill/v1234/PradeepSweetShop/abc123.jpg",
+    "demo-shop") == "PradeepSweetShop/abc123" &&
+    CloudinaryProductImageStorage.ExtractPublicId("https://images.unsplash.com/photo-123.jpg", "demo-shop") is null,
+    "Cloudinary public_id extraction skips transforms and version and ignores external URLs");
+await cloudStorage.DeleteAsync(
+    "https://res.cloudinary.com/demo-shop/image/upload/f_auto,q_auto,w_800,h_400,c_fill/v1234/PradeepSweetShop/abc123.jpg",
+    CancellationToken.None);
+Check(cloudHandler.Uri == "https://api.cloudinary.com/v1_1/demo-shop/image/destroy" &&
+    cloudHandler.Body is not null &&
+    cloudHandler.Body.Contains("public_id=PradeepSweetShop%2Fabc123", StringComparison.Ordinal) &&
+    cloudHandler.Body.Contains("invalidate=true", StringComparison.Ordinal) &&
+    !cloudHandler.Body.Contains("test-api-secret", StringComparison.Ordinal),
+    "Cloudinary delete calls signed destroy endpoint with invalidate=true and without exposing secret");
+var skipHandler = new RecordingHandler();
+using var skipClient = new HttpClient(skipHandler);
+var skipStorage = new CloudinaryProductImageStorage(skipClient, new CloudinaryStorageOptions
+{
+    CloudName = "demo-shop", ApiKey = "test-api-key", ApiSecret = "test-api-secret"
+}, TimeProvider.System);
+await skipStorage.DeleteAsync("https://images.unsplash.com/photo-123.jpg", CancellationToken.None);
+Check(skipHandler.Uri is null, "Cloudinary delete safely skips non-Cloudinary URLs");
 Console.WriteLine($"Completed {passed} architecture/provider checks.");
 
 sealed class RecordingDelivery : IVerificationDelivery
