@@ -9,7 +9,8 @@ async function apiRequest(endpoint, options = {}) {
   delete requestOptions.customer;
   const token = customer ? null : getAdminToken();
   const headers = { ...options.headers };
-  if (options.body) headers["Content-Type"] = "application/json";
+  const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
+  if (options.body && !isFormData) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = `Bearer ${token}`;
   let response;
   try {
@@ -67,6 +68,13 @@ export const api = {
   updateCategory: (id, data) => apiRequest(`/categories/${id}`, json("PUT", data)),
   deleteCategory: id => apiRequest(`/categories/${id}`, { method: "DELETE" }),
   getAdminProducts: () => apiRequest("/products/admin"),
+  uploadProductImage: (file, metadata = {}) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (metadata.productId) form.append("productId", String(metadata.productId));
+    if (metadata.productName?.trim()) form.append("productName", metadata.productName.trim());
+    return apiRequest("/products/upload-image", { method: "POST", body: form });
+  },
   createProduct: data => apiRequest("/products", json("POST", data)),
   updateProduct: (id, data) => apiRequest(`/products/${id}`, json("PUT", data)),
   deleteProduct: id => apiRequest(`/products/${id}`, { method: "DELETE" }),

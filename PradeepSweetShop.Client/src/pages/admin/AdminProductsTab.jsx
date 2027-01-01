@@ -25,10 +25,26 @@ import {
   TableHead,
   TableRow,
   IconButton,
+  CircularProgress,
+  Alert,
+  Tooltip,
   useTheme,
 } from "@mui/material";
-import { Add, Edit, Delete, Close } from "@mui/icons-material";
+import {
+  Add,
+  Edit,
+  Delete,
+  Close,
+  CloudUpload,
+  ArrowBack,
+  ArrowForward,
+  Star,
+  Collections,
+} from "@mui/icons-material";
 import { api } from "../../api";
+
+const MAX_IMAGES = 8;
+const FALLBACK_IMAGE = "https://images.unsplash.com/photo-1589301760014-d929f3979dbc?auto=format&fit=crop&q=80&w=400";
 
 export default function AdminProductsTab({ adminProducts, adminCategories, fetchAdminData }) {
   const theme = useTheme();
@@ -37,8 +53,10 @@ export default function AdminProductsTab({ adminProducts, adminCategories, fetch
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
   const [formData, setFormData] = useState({
-    name: "", description: "", categoryId: "", imageUrl: "", isActive: true, prices: [],
+    name: "", description: "", categoryId: "", imageUrls: [], isActive: true, prices: [],
   });
+  const [uploadingImages, setUploadingImages] = useState(false);
+  const [imageError, setImageError] = useState("");
   const [newVariantUnit, setNewVariantUnit] = useState("");
   const [newVariantPrice, setNewVariantPrice] = useState("");
   const [newVariantStock, setNewVariantStock] = useState("100");
@@ -54,10 +72,11 @@ export default function AdminProductsTab({ adminProducts, adminCategories, fetch
   const openAddModal = () => {
     setEditingProduct(null);
     cancelVariantEdit();
+    setImageError("");
     setFormData({
       name: "", description: "",
       categoryId: adminCategories.length > 0 ? adminCategories[0].id.toString() : "",
-      imageUrl: "", isActive: true, prices: [],
+      imageUrls: [], isActive: true, prices: [],
     });
     setIsModalOpen(true);
   };
@@ -65,12 +84,83 @@ export default function AdminProductsTab({ adminProducts, adminCategories, fetch
   const openEditModal = (prod) => {
     setEditingProduct(prod);
     cancelVariantEdit();
+    setImageError("");
+    const existingImages = prod.images?.length
+      ? prod.images.map((img) => img.url)
+      : (prod.imageUrl ? [prod.imageUrl] : []);
     setFormData({
       name: prod.name, description: prod.description || "",
-      categoryId: prod.categoryId.toString(), imageUrl: prod.imageUrl || "",
+      categoryId: prod.categoryId.toString(), imageUrls: existingImages,
       isActive: prod.isActive, prices: prod.prices.map(price => ({ ...price, originalStockQuantity: price.stockQuantity })),
     });
     setIsModalOpen(true);
+  };
+
+  const handleImageFilesSelected = async (event) => {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+    if (!files.length) return;
+
+    const remaining = MAX_IMAGES - formData.imageUrls.length;
+    if (remaining <= 0) {
+      setImageError(`You can add up to ${MAX_IMAGES} images per sweet.`);
+      return;
+    }
+
+    const toUpload = files.slice(0, remaining);
+    setUploadingImages(true);
+    setImageError("");
+    try {
+      const uploadedUrls = [];
+      for (const file of toUpload) {
+        if (file.size > 5 * 1024 * 1024) {
+          throw new Error(`${file.name} is larger than 5 MB.`);
+        }
+        const res = await api.uploadProductImage(file, {
+          productId: editingProduct?.id,
+          productName: formData.name,
+        });
+        uploadedUrls.push(res.url);
+      }
+      setFormData((prev) => ({
+        ...prev,
+        imageUrls: [...prev.imageUrls, ...uploadedUrls].slice(0, MAX_IMAGES),
+      }));
+      if (files.length > remaining) {
+        setImageError(`Only ${remaining} more image(s) allowed (max ${MAX_IMAGES}).`);
+      }
+    } catch (err) {
+      setImageError(err.message || "Failed to upload image.");
+    } finally {
+      setUploadingImages(false);
+    }
+  };
+
+  const moveImage = (index, delta) => {
+    const target = index + delta;
+    if (target < 0 || target >= formData.imageUrls.length) return;
+    setFormData((prev) => {
+      const next = [...prev.imageUrls];
+      [next[index], next[target]] = [next[target], next[index]];
+      return { ...prev, imageUrls: next };
+    });
+  };
+
+  const setCoverImage = (index) => {
+    if (index === 0) return;
+    setFormData((prev) => {
+      const next = [...prev.imageUrls];
+      const [picked] = next.splice(index, 1);
+      next.unshift(picked);
+      return { ...prev, imageUrls: next };
+    });
+  };
+
+  const removeImage = (index) => {
+    setFormData((prev) => ({
+      ...prev,
+      imageUrls: prev.imageUrls.filter((_, i) => i !== index),
+    }));
   };
 
   const addVariantToForm = () => {
@@ -119,8 +209,12 @@ export default function AdminProductsTab({ adminProducts, adminCategories, fetch
     if (!formData.name) return;
     if (formData.prices.length === 0) { alert("At least one pricing variant is required."); return; }
     const payload = {
-      name: formData.name, description: formData.description, categoryId: parseInt(formData.categoryId),
-      imageUrl: formData.imageUrl, isActive: formData.isActive, prices: formData.prices,
+      name: formData.name,
+      description: formData.description,
+      categoryId: parseInt(formData.categoryId),
+      imageUrls: formData.imageUrls,
+      isActive: formData.isActive,
+      prices: formData.prices,
     };
     try {
       if (editingProduct) {
@@ -193,12 +287,23 @@ export default function AdminProductsTab({ adminProducts, adminCategories, fetch
               <Box sx={{ height: 140, position: "relative", overflow: "hidden" }}>
                 <Box
                   component="img"
-                  src={prod.imageUrl || "https://images.unsplash.com/photo-1589301760014-d929f3979dbc?auto=format&fit=crop&q=80&w=400"}
+                  src={prod.images?.[0]?.url || prod.imageUrl || FALLBACK_IMAGE}
                   alt={prod.name}
                   sx={{ width: "100%", height: "100%", objectFit: "cover" }}
-                  onError={(e) => { e.currentTarget.src = "https://images.unsplash.com/photo-1589301760014-d929f3979dbc?auto=format&fit=crop&q=80&w=400"; }}
+                  onError={(e) => { e.currentTarget.src = FALLBACK_IMAGE; }}
                 />
                 <Box sx={{ position: "absolute", inset: 0, background: "linear-gradient(to top, rgba(0,0,0,0.4) 0%, transparent 60%)" }} />
+                {(prod.images?.length || 0) > 1 && (
+                  <Chip
+                    icon={<Collections sx={{ fontSize: "12px !important", color: "#fff !important" }} />}
+                    label={`${prod.images.length} photos`}
+                    size="small"
+                    sx={{
+                      position: "absolute", bottom: 8, right: 8, height: 20, fontSize: 10, fontWeight: 700,
+                      bgcolor: "rgba(0,0,0,0.6)", color: "#fff", backdropFilter: "blur(4px)",
+                    }}
+                  />
+                )}
                 <Stack direction="row" spacing={0.5} sx={{ position: "absolute", top: 8, right: 8 }}>
                   <Chip
                     label={prod.isActive ? "Active" : "Inactive"}
@@ -286,8 +391,111 @@ export default function AdminProductsTab({ adminProducts, adminCategories, fetch
               <TextField fullWidth label="Description" multiline rows={2} size="small" value={formData.description}
                 onChange={(e) => setFormData((prev) => ({ ...prev, description: e.target.value }))} />
 
-              <TextField fullWidth label="Image URL" size="small" value={formData.imageUrl}
-                onChange={(e) => setFormData((prev) => ({ ...prev, imageUrl: e.target.value }))} placeholder="https://images.unsplash.com/..." />
+              {/* Multi-Image Uploader */}
+              <Box sx={{ border: `1px dashed ${theme.palette.divider}`, borderRadius: 2.5, p: 2, bgcolor: isDark ? "rgba(255,255,255,0.02)" : "#fafafa" }}>
+                <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ justifyContent: "space-between", alignItems: { sm: "center" }, mb: 1.5 }}>
+                  <Box>
+                    <Typography sx={{ fontWeight: 700, fontSize: 12, textTransform: "uppercase", letterSpacing: 0.5, color: "text.secondary" }}>
+                      Sweet Photos ({formData.imageUrls.length}/{MAX_IMAGES})
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      Upload WebP, JPG, or PNG (max 5 MB each). First image is the cover photo.
+                    </Typography>
+                  </Box>
+                  <Button
+                    component="label"
+                    variant="contained"
+                    size="small"
+                    disabled={uploadingImages || formData.imageUrls.length >= MAX_IMAGES}
+                    startIcon={uploadingImages ? <CircularProgress size={16} color="inherit" /> : <CloudUpload />}
+                    sx={{ flexShrink: 0, borderRadius: 2, fontWeight: 700 }}
+                  >
+                    {uploadingImages ? "Uploading..." : "Upload Photos"}
+                    <input
+                      type="file"
+                      hidden
+                      multiple
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handleImageFilesSelected}
+                    />
+                  </Button>
+                </Stack>
+
+                {imageError && (
+                  <Alert severity="error" onClose={() => setImageError("")} sx={{ mb: 1.5, py: 0.25 }}>
+                    {imageError}
+                  </Alert>
+                )}
+
+                {formData.imageUrls.length > 0 && (
+                  <Grid container spacing={1.25} sx={{ mb: 1.5 }}>
+                    {formData.imageUrls.map((url, idx) => (
+                      <Grid size={{ xs: 6, sm: 4 }} key={`${url}-${idx}`}>
+                        <Box
+                          sx={{
+                            position: "relative",
+                            borderRadius: 2,
+                            overflow: "hidden",
+                            border: idx === 0 ? "2px solid #f59e0b" : `1px solid ${theme.palette.divider}`,
+                            bgcolor: isDark ? "#13151e" : "#fff",
+                          }}
+                        >
+                          <Box
+                            component="img"
+                            src={url}
+                            alt={`Sweet preview ${idx + 1}`}
+                            sx={{ width: "100%", height: 92, objectFit: "cover", display: "block" }}
+                            onError={(e) => { e.currentTarget.src = FALLBACK_IMAGE; }}
+                          />
+                          {idx === 0 && (
+                            <Chip
+                              label="Cover"
+                              size="small"
+                              color="warning"
+                              sx={{ position: "absolute", top: 6, left: 6, height: 18, fontSize: 10, fontWeight: 800 }}
+                            />
+                          )}
+                          <Stack
+                            direction="row"
+                            sx={{ justifyContent: "space-between", alignItems: "center", px: 0.5, py: 0.25, borderTop: `1px solid ${theme.palette.divider}` }}
+                          >
+                            <Stack direction="row">
+                              <Tooltip title="Move left">
+                                <span>
+                                  <IconButton size="small" disabled={idx === 0} onClick={() => moveImage(idx, -1)}>
+                                    <ArrowBack sx={{ fontSize: 14 }} />
+                                  </IconButton>
+                                </span>
+                              </Tooltip>
+                              <Tooltip title="Move right">
+                                <span>
+                                  <IconButton size="small" disabled={idx === formData.imageUrls.length - 1} onClick={() => moveImage(idx, 1)}>
+                                    <ArrowForward sx={{ fontSize: 14 }} />
+                                  </IconButton>
+                                </span>
+                              </Tooltip>
+                            </Stack>
+                            <Stack direction="row">
+                              {idx !== 0 && (
+                                <Tooltip title="Set as cover photo">
+                                  <IconButton size="small" color="warning" onClick={() => setCoverImage(idx)}>
+                                    <Star sx={{ fontSize: 14 }} />
+                                  </IconButton>
+                                </Tooltip>
+                              )}
+                              <Tooltip title="Remove photo">
+                                <IconButton size="small" color="error" onClick={() => removeImage(idx)}>
+                                  <Delete sx={{ fontSize: 14 }} />
+                                </IconButton>
+                              </Tooltip>
+                            </Stack>
+                          </Stack>
+                        </Box>
+                      </Grid>
+                    ))}
+                  </Grid>
+                )}
+              </Box>
 
               <FormControlLabel
                 control={<Checkbox checked={formData.isActive} onChange={(e) => setFormData((prev) => ({ ...prev, isActive: e.target.checked }))} color="primary" />}
@@ -371,7 +579,7 @@ export default function AdminProductsTab({ adminProducts, adminCategories, fetch
             </DialogContent>
             <DialogActions sx={{ p: 2.5 }}>
               <Button onClick={() => { setIsModalOpen(false); cancelVariantEdit(); }} variant="outlined" sx={{ borderRadius: 2 }}>Cancel</Button>
-              <Button type="submit" variant="contained" sx={{ borderRadius: 2, background: "linear-gradient(135deg, #b45309, #f59e0b)", fontWeight: 700 }}>
+              <Button type="submit" disabled={uploadingImages} variant="contained" sx={{ borderRadius: 2, background: "linear-gradient(135deg, #b45309, #f59e0b)", fontWeight: 700 }}>
                 Save Sweet
               </Button>
             </DialogActions>
